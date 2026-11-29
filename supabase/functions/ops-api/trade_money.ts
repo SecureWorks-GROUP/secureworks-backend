@@ -46,6 +46,9 @@ export interface TradeMoneyRow {
   payable: number // cash the trade is due for this invoice
   outstanding: number
   paid: boolean
+  is_group_share?: boolean
+  job_number?: string | null
+  job_label?: string | null
 }
 
 export interface TradeMoneyTotals {
@@ -187,6 +190,9 @@ export function tradeMoneyRow(presented: any): TradeMoneyRow {
     payable,
     outstanding: paid ? 0 : outstanding,
     paid,
+    ...(presented?.is_group_share === true ? { is_group_share: true } : {}),
+    ...(presented?.job_number ? { job_number: String(presented.job_number) } : {}),
+    ...(presented?.job_label ? { job_label: String(presented.job_label) } : {}),
   }
 }
 
@@ -211,6 +217,12 @@ export function summariseTradeMoney(rows: TradeMoneyRow[], today: string, months
   const months = [...byMonth.values()]
     .sort((a, b) => b.month.localeCompare(a.month))
     .filter((m) => monthsBack <= 0 || monthsAgo(m.month, thisMonth) < monthsBack)
+  const dateKey = (r: TradeMoneyRow) =>
+    String(r.week_end || r.submitted_at?.slice(0, 10) || r.created_at?.slice(0, 10) || '')
+  const sortedInvoices = [...rows].sort((a, b) =>
+    dateKey(b).localeCompare(dateKey(a)) ||
+    String(b.submitted_at || b.created_at || '').localeCompare(String(a.submitted_at || a.created_at || ''))
+  )
   return {
     today,
     fy_start: fyStart,
@@ -219,7 +231,7 @@ export function summariseTradeMoney(rows: TradeMoneyRow[], today: string, months
     fytd,
     all_time: allTime,
     months,
-    invoices: rows,
+    invoices: sortedInvoices,
   }
 }
 
