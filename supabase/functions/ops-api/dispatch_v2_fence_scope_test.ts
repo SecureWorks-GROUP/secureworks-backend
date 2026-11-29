@@ -269,3 +269,27 @@ Deno.test("supplier split: sealed lines with no supplier leave the scope's one s
   assertEquals(fill.sealed_suppliers, false);
   assertEquals(fill.lines.every((l: any) => l.supplier_key === null), true);
 });
+
+Deno.test("fence fill preserves extra sealed material items like lattice toppers or slats instead of dropping them", () => {
+  const scope = {
+    job: {
+      profile: "Neetascreen",
+      colour: "Monument",
+      runs: [{ name: "Rear", sheetHeight: 1800, panels: [{ height: 1800, retaining: 0 }] }],
+    },
+    lines: [
+      { id: "p1", category: "panels", description: "Panel kit 1800H + 2400H post", quantity: 1, unit: "each", supplierId: "rnr", supplierName: "RnR Fencing" },
+      { id: "lat-1", category: "extras", description: "300mm Aluminium Lattice Topper", quantity: 4, unit: "each", colour: "Monument", detail: "2365mm wide", supplierId: "metroll", supplierName: "Metroll Perth" },
+      { id: "lab-1", category: "labour", description: "Install labour", quantity: 1, unit: "lot" },
+    ],
+  };
+  const fill = dispatchV2FenceLinesFromScope(scope);
+  assertEquals(fill !== null, true);
+  const extra = fill!.lines.find((l) => l.scope_line_id === "lat-1");
+  assertEquals(extra?.description, "300mm Aluminium Lattice Topper");
+  assertEquals(extra?.quantity, 4);
+  assertEquals(extra?.colour, "Monument");
+  assertEquals(extra?.detail, "2365mm wide");
+  assertEquals(extra?.supplier_name, "Metroll Perth");
+  assertEquals(fill!.lines.some((l) => l.scope_line_id === "lab-1"), false);
+});

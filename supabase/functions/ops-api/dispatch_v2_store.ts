@@ -1817,6 +1817,9 @@ export async function suggestDispatchV2Draft(
         return line
           ? [{
             ...line,
+            colour: typeof item?.colour === "string" && item.colour.trim() ? item.colour.trim() : (line.colour ?? null),
+            profile: typeof item?.profile === "string" && item.profile.trim() ? item.profile.trim() : (line.profile ?? null),
+            detail: typeof item?.detail === "string" && item.detail.trim() ? item.detail.trim().slice(0, DETAIL_MAX) : (line.detail ?? null),
             scope_line_id: typeof item?.scope_line_id === "string" ? item.scope_line_id : null,
             supplier_key: typeof item?.supplier_id === "string" ? item.supplier_id : null,
             supplier_name: typeof item?.supplier_name === "string" ? item.supplier_name : null,
@@ -1848,6 +1851,9 @@ export async function suggestDispatchV2Draft(
     }
     suggested.push({
       ...line,
+      colour: item.colour ?? line.colour ?? null,
+      profile: item.profile ?? line.profile ?? null,
+      detail: item.detail ? item.detail.slice(0, DETAIL_MAX) : (line.detail ?? null),
       scope_line_id: item.scope_line_id,
       supplier_key: item.supplier_id,
       supplier_name: item.supplier_name,

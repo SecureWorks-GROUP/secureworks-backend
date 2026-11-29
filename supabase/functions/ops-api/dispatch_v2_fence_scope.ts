@@ -244,7 +244,11 @@ type FenceLineFrom =
 type SealedFenceLine = {
   id: string;
   description: string;
+  quantity: number | null;
   unit: string | null;
+  colour: string | null;
+  profile: string | null;
+  detail: string | null;
   category: string;
   supplier_key: string | null;
   supplier_name: string | null;
@@ -285,7 +289,11 @@ function sealedFenceLines(scopeJson: unknown): SealedFenceLine[] {
       ? [{
         id: l.id,
         description: l.description,
+        quantity: num(l.quantity),
         unit: text(l.unit),
+        colour: text(l.colour ?? l.color),
+        profile: text(l.profile),
+        detail: text(l.detail ?? l.note_to_supplier ?? l.notes),
         category: String(l.category ?? ""),
         supplier_key: text(l.supplierId) ?? text(l.supplierName),
         supplier_name: text(l.supplierName),
@@ -363,6 +371,30 @@ function nameSealedLines(
   }
   if (none.length) {
     notes.push(`${plural(none.length, "line names", "lines name")} no sealed line of the scope: ${none.join(", ")}.`);
+  }
+  // Preserve extra sealed material items (e.g. slats, lattice toppers, sleeper walls,
+  // raked panels, custom posts) that Shaun's panel/plinth/gate calculator does not synthesize.
+  const NON_MATERIAL_CATS = new Set(["labour", "labor", "removal", "commission", "office", "admin", "fixings"]);
+  const SKIP_DESC_RE = /\b(quickset|concrete|labour|removal|disposal|fixings?|screws?|post caps?)\b/i;
+  const matchedIds = new Set(source.filter(Boolean).map((s) => s!.id));
+  for (const s of sealed) {
+    if (matchedIds.has(s.id)) continue;
+    const cat = s.category.trim().toLowerCase();
+    if (NON_MATERIAL_CATS.has(cat)) continue;
+    if (s.supplier_key && s.supplier_key.toLowerCase() === "office") continue;
+    if (SKIP_DESC_RE.test(s.description)) continue;
+    if (s.quantity == null || s.quantity <= 0) continue;
+    lines.push({
+      description: s.description.trim(),
+      quantity: s.quantity,
+      unit: s.unit,
+      detail: s.detail,
+      profile: s.profile,
+      colour: s.colour,
+      scope_line_id: s.id,
+      supplier_key: s.supplier_key,
+      supplier_name: s.supplier_name,
+    });
   }
 }
 

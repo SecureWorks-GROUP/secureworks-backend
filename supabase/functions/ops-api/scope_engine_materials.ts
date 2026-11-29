@@ -43,6 +43,10 @@ export type ScopeEngineSealedLine = {
   quantity: number | null
   unit: string | null
   unit_price: 0
+  /** Orderable material details preserved from the sealed Scope Engine line. */
+  colour: string | null
+  profile: string | null
+  detail: string | null
   /** The engine's own id for the line (its scope line id), or null. */
   scope_line_id: string | null
   /** The catalogue supplier the engine's order put the line under, or null. */
@@ -54,6 +58,59 @@ function textOrNull(value: unknown, max: number): string | null {
   if (typeof value !== 'string') return null
   const t = value.trim()
   return t && t.length <= max ? t : null
+}
+
+function cleanColour(value: unknown): string | null {
+  const s = textOrNull(value, 80)
+  if (!s) return null
+  if (/^CB[-_ ]/i.test(s)) {
+    const words = s.replace(/^CB[-_ ]/i, '').replace(/[-_]+/g, ' ').trim().toLowerCase()
+    return words ? words.replace(/\b\w/g, (c) => c.toUpperCase()) : null
+  }
+  return s
+}
+
+function mmText(v: unknown): string | null {
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' ? Number(v) : NaN)
+  return Number.isFinite(n) && n > 0 ? `${Math.round(n)}mm` : null
+}
+
+function composeDetail(line: Record<string, unknown>): string | null {
+  const parts: string[] = []
+  const push = (s: string | null) => { if (s && !parts.includes(s)) parts.push(s) }
+  const code = textOrNull(line.supplier_code ?? line.supplierCode ?? line.sku, 80)
+  if (code) push(`Code: ${code}`)
+  const stock = mmText(line.stock_length_mm ?? line.stockLengthMm ?? line.length_mm ?? line.lengthMm)
+  if (stock) push(`Stock length: ${stock}`)
+  const cut = mmText(line.cut_length_mm ?? line.cutLengthMm)
+  if (cut) push(`Cut to: ${cut}`)
+  if (Array.isArray(line.cuts) && line.cuts.length > 0) {
+    const cutBits = line.cuts.map((c: unknown) => {
+      if (typeof c === 'number' && Number.isFinite(c)) return `${Math.round(c)}mm`
+      if (c && typeof c === 'object') {
+        const o = c as Record<string, unknown>
+        const len = mmText(o.length_mm ?? o.lengthMm ?? o.length)
+        const qty = Number(o.qty ?? o.quantity ?? o.count)
+        if (len && Number.isFinite(qty) && qty > 0) return `${qty} x ${len}`
+        if (len) return len
+      }
+      return ''
+    }).filter(Boolean)
+    if (cutBits.length) push(`Cuts: ${cutBits.join(', ')}`)
+  }
+  const finish = textOrNull(line.finish, 60)
+  if (finish) push(`Finish: ${finish}`)
+  const gauge = mmText(line.gauge_mm ?? line.gaugeMm) ?? textOrNull(line.gauge, 40)
+  if (gauge) push(`Gauge: ${gauge}`)
+  const girth = mmText(line.girth_mm ?? line.girthMm) ?? textOrNull(line.girth, 40)
+  if (girth) push(`Girth: ${girth}`)
+  const rawDetail = textOrNull(line.detail, 240)
+  if (rawDetail) push(rawDetail)
+  const note = textOrNull(line.note_to_supplier ?? line.supplierNote ?? line.supplier_note ?? line.notes, 240)
+  if (note) push(note)
+  if (!parts.length) return null
+  const joined = parts.join(' | ')
+  return joined.length <= 300 ? joined : `${joined.slice(0, 297)}...`
 }
 
 // No supplier to order from: the office's own fixings, and the catalogue's
@@ -70,16 +127,19 @@ export function scopeEngineSealedLines(lines: unknown[]): ScopeEngineSealedLine[
     if (!description) continue
     const quantity = typeof line.quantity === 'number' && Number.isFinite(line.quantity) ? line.quantity : null
     const unit = typeof line.unit === 'string' && line.unit.trim() ? line.unit.trim() : null
-    const supplierId = textOrNull(line.supplierId, 80)
+    const supplierId = textOrNull(line.supplierId ?? line.supplier_id, 80)
     const known = supplierId !== null && !NO_SUPPLIER.has(supplierId.toLowerCase())
     out.push({
       description,
       quantity,
       unit,
       unit_price: 0,
+      colour: cleanColour(line.colour ?? line.color),
+      profile: textOrNull(line.profile, 80),
+      detail: composeDetail(line),
       scope_line_id: textOrNull(line.id, 100),
       supplier_id: known ? supplierId : null,
-      supplier_name: known ? textOrNull(line.supplierName, 120) : null,
+      supplier_name: known ? textOrNull(line.supplierName ?? line.supplier_name, 120) : null,
     })
   }
   return out
