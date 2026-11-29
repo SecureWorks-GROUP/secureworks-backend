@@ -60482,8 +60482,8 @@ async function completeJob(client: any, body: any) {
     .single()
   if (jobErr || !job) throw new Error('Job not found')
 
-  if (!['in_progress', 'scheduled', 'processing', 'accepted'].includes(job.status)) {
-    throw new Error(`Cannot complete a job with status "${job.status}". Must be in_progress, processing, scheduled, or accepted.`)
+  if (!['in_progress', 'scheduled', 'processing', 'accepted', 'order_confirmed', 'manufacturing', 'materials_ready', 'schedule_install'].includes(job.status)) {
+    throw new Error(`Cannot complete a job with status "${job.status}". Must be accepted, processing, in Dispatch prep/scheduling, scheduled, or in_progress.`)
   }
 
   // Update status + completed_at

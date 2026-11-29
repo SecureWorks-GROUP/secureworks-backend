@@ -2822,8 +2822,9 @@ Deno.test("office confirmation refuses missing evidence, anonymous operators, ot
   const frozen=await assertRejects(()=>recordOfficeClientConfirmation(db.client(),trade(USER_A,true),body),ClientSignoffFormError);
   assertEquals(frozen.code,"client_signoff_split_frozen");assertEquals(db.rows("job_client_signoffs").length,0);
 });
-Deno.test("a group cannot end before current client confirmation, and a real on-site capture is considered before completion", async () => {
+Deno.test("a group cannot end before current client confirmation when signoff switch is on, and a real on-site capture is considered before completion", async () => {
   const db=new Memory();seedSplit(db,"open");
+  db.rows("feature_flags").push({flag_name:CLIENT_SIGNOFF_SWITCH,enabled:true});
   const refusal=await assertRejects(()=>assertGroupClientConfirmationBeforeCompletion(db.client(),JOB),GroupWorkOrderError);
   assertEquals(refusal.code,"group_client_signoff_required");
   let captured=0;
@@ -2834,6 +2835,18 @@ Deno.test("a group cannot end before current client confirmation, and a real on-
   assertEquals(db.calls.some(c=>c.table==="jobs"&&c.op==="update"),false);
   db.rows("group_work_orders")[0].signoff_required_after="2026-10-27T00:00:00Z";
   await assertRejects(()=>assertGroupClientConfirmationBeforeCompletion(db.client(),JOB),GroupWorkOrderError);
+});
+
+Deno.test("when client signoff switch is off, completion is not blocked while on-site signature capture still records", async () => {
+  const db=new Memory();seedSplit(db,"open");
+  const withoutSig=await assertGroupClientConfirmationBeforeCompletion(db.client(),JOB);
+  assertEquals(withoutSig.grouped,true);assertEquals(withoutSig.requiresConfirmation,false);
+  let captured=0;
+  const withSig=await assertGroupClientConfirmationBeforeCompletion(db.client(),JOB,async()=>{
+    captured++;db.rows("job_client_signoffs").push({id:"client",job_id:JOB,method:"on_site",signature_media_id:"signature",happy:true,created_at:"2026-10-26T00:00:00Z"});return {recorded:true};
+  });
+  assertEquals(captured,1);assertEquals(withSig.grouped,true);assertEquals(withSig.requiresConfirmation,false);
+  assertEquals(db.rows("job_client_signoffs").length,1);
 });
 
 Deno.test("public client form keeps the work, date and outstanding items and does not turn rejection into acceptance",async()=>{
@@ -2855,8 +2868,9 @@ Deno.test("office cannot present an older client confirmation as fresh after reo
  assertEquals((await readGroupWorkOrderOffice(m.client(),trade(USER_A,true),{group_id:GROUP})).client_signed,false);
 });
 
-Deno.test("a new on-site client rejection takes precedence over an earlier counting sign-off",async()=>{
+Deno.test("a new on-site client rejection takes precedence over an earlier counting sign-off when switch is on",async()=>{
  const m=new Memory();seedSplit(m,"open");
+ m.rows("feature_flags").push({flag_name:CLIENT_SIGNOFF_SWITCH,enabled:true});
  m.rows("job_client_signoffs").push({id:"earlier-acceptance",job_id:JOB,method:"on_site",happy:true,signature_media_id:"old-signature",created_at:"2026-11-06T05:00:00Z"});
  let recorded=0;
  await assertRejects(()=>assertGroupClientConfirmationBeforeCompletion(m.client(),JOB,async()=>{
@@ -2865,10 +2879,10 @@ Deno.test("a new on-site client rejection takes precedence over an earlier count
  assertEquals(recorded,1);assertEquals(m.rows("jobs")[0].status,"scheduled");
 });
 
-Deno.test("group-required patio completion cannot escape client confirmation while group setup is missing",async()=>{
+Deno.test("group-required patio completion cannot escape client confirmation while group setup is missing and switch is on",async()=>{
  const db=new Memory();seedSplit(db,"open");
  db.rows("jobs")[0].type="patio";
- db.rows("feature_flags").push({flag_name:PATIO_PAY_GROUP_ONLY_FLAG,enabled:true});
+ db.rows("feature_flags").push({flag_name:PATIO_PAY_GROUP_ONLY_FLAG,enabled:true},{flag_name:CLIENT_SIGNOFF_SWITCH,enabled:true});
  db.rows("group_work_orders")[0].job_id=OTHER_JOB;
  db.rows("jobs").push({id:OTHER_JOB,org_id:ORG,type:"patio",status:"scheduled"});
  db.rows("job_assignments").push({id:"anchor-allocation",job_id:OTHER_JOB,user_id:USER_A,scheduled_date:"2026-10-19",status:"scheduled",is_ghost:false});
@@ -3886,4 +3900,33 @@ Deno.test("P1-13.4 sign-off: switch off reads ready with no signature; on, or un
   signed.rows("feature_flags").push({ flag_name: CLIENT_SIGNOFF_SWITCH, enabled: true });
   const ok = await read(signed.client());
   assertEquals([ok.awaiting, ok.client_signed], ["ready", true]);
+});
+
+Deno.test("inclusive_12_112_v1 group is picked up by readyUnreleasedGroupInvoiceIds and office hours approval flag", async () => {
+  const db = new Memory();
+  seedSplit(db, "open");
+  const g = db.rows("group_work_orders")[0];
+  g.pay_basis = GROUP_PAY_BASIS_INCLUSIVE;
+  g.split_frozen_at = "2026-11-20T00:00:00Z";
+  g.hours_office_approved_at = "2026-11-20T00:00:00Z";
+  db.rows("group_work_order_time_entries").push(
+    { group_id: GROUP, user_id: USER_A, work_date: "2026-11-19", hours: 4 },
+    { group_id: GROUP, user_id: USER_B, work_date: "2026-11-19", hours: 4 },
+  );
+  db.rows("group_work_order_shares").push({ id: "sh-1", group_id: GROUP, user_id: USER_A, share_ex: 500 });
+  db.rows("trade_invoices").push({ id: "inv-inc-1", status: "pending_acknowledgment", xero_bill_id: null, pay_run_id: null });
+  db.rows("trade_invoice_lines").push({ id: "ln-1", trade_invoice_id: "inv-inc-1", group_share_id: "sh-1" });
+  const baseClient = db.client();
+  const client = {
+    ...baseClient,
+    rpc: (name: string, args: unknown) => {
+      if (name === "group_work_order_release_state") return Promise.resolve({ data: { ready: true, released: false }, error: null });
+      if (name === "group_work_order_share_pay") return Promise.resolve({ data: { invoice_ex: 500, super_amount: 53.57, cash_pay: 446.43, company_total_out: 500 }, error: null });
+      return baseClient.rpc(name, args);
+    },
+  };
+  const ids = await readyUnreleasedGroupInvoiceIds(client);
+  assertEquals(ids, ["inv-inc-1"]);
+  const mine = await readMyGroupWorkOrders(client, trade(USER_A));
+  assertEquals((mine.groups as any[])[0].hours_office_approved, true);
 });

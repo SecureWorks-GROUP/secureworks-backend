@@ -2766,7 +2766,7 @@ async function readGroupCrewHours(client: any, caller: GroupCaller, group: Recor
   const view = await loadShareView(client, group, participants);
   const ids = participants.map((row) => String(row.user_id));
   const users = ids.length ? await rowsOf(client.from("users").select("id, name").in("id", ids), "load your crew's names") : [];
-  const required = group.pay_basis === GROUP_PAY_BASIS_EMPLOYER_SUPER;
+  const required = isAllInBasis(group.pay_basis);
   const crewHours = participants.map((row) => {
     const id = String(row.user_id);
     const full = String(users.find((u) => String(u.id) === id)?.name || "").trim();
@@ -2848,7 +2848,7 @@ export async function readyUnreleasedGroupInvoiceIds(client: any): Promise<strin
   if (!(await groupFeatureOn(client))) return [];
   const groups = await rowsOf(client.from("group_work_orders")
     .select("id, pay_basis, status, split_frozen_at")
-    .eq("pay_basis", GROUP_PAY_BASIS_EMPLOYER_SUPER).neq("status", "void"),
+    .in("pay_basis", [GROUP_PAY_BASIS_EMPLOYER_SUPER, GROUP_PAY_BASIS_INCLUSIVE]).neq("status", "void"),
     "load groups to release").then((rows) => rows.filter((g) => g.split_frozen_at));
   if (!groups.length) return [];
   const released = await rowsOf(client.from("group_work_order_releases").select("group_id")
@@ -3144,10 +3144,11 @@ export async function assertGroupClientConfirmationBeforeCompletion(
     const attempt = await recordOnSite();
     if (attempt && (attempt as {recorded?:boolean}).recorded === true) capture = attempt;
   }
-  if (!(await countingSignoff(client, jobId, group))) {
+  const signoffRequired = await groupSignoffSwitchOn(client);
+  if (signoffRequired && !(await countingSignoff(client, jobId, group))) {
     throw new GroupWorkOrderError("group_client_signoff_required", "The client must sign off the current work before it can be ended. The office can record the client's signed copy or written confirmation on their behalf.", 409);
   }
-  return { grouped: Boolean(group), requiresConfirmation: true, capture };
+  return { grouped: Boolean(group), requiresConfirmation: signoffRequired, capture };
 }
 
 async function storeClientSignature(

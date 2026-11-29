@@ -44,6 +44,7 @@ import {
   newShareToken,
 } from "./group_work_order.ts";
 import { JOB_WORK_ORDER_OPEN_STATUSES } from "./job_work_order_quote_fill.ts";
+import { readHourlyCappedJobs } from "./job_labour_cap.ts";
 import { QUOTE_LINE_FLAGS } from "./quote_work_order_lines.ts";
 import { readSwitch } from "../_shared/switch_cache.ts";
 
@@ -107,6 +108,7 @@ export type PatioAutoGroupReason =
   | "group_frozen"
   | "group_void"
   | "group_failed"
+  | "hourly_capped"
   | "pay_rule_unreadable";
 
 export type PatioAutoGroupResult = {
@@ -227,6 +229,7 @@ async function autoGroupJobs(client: any, kind: AutoGroupKind) {
     const jobIds = live.map((w: any) => String(w.job_id));
     if (jobIds.length === 0) return { ...empty, switched_on: true };
     const crew = await readCrew(client, jobIds);
+    const hourlyCapped = await readHourlyCappedJobs(client, jobIds);
     const minCrew = await minCrewToGroup(client, kind);
     const { data: groups, error: groupError } = await client.from("group_work_orders").select(
       "id, job_id, work_order_id, status, split_frozen_at",
@@ -244,6 +247,10 @@ async function autoGroupJobs(client: any, kind: AutoGroupKind) {
       if (group) {
         const r = await topUpCrew(client, group, people, kind);
         if (r) results.push({ ...base, ...r });
+        continue;
+      }
+      if (hourlyCapped.has(jobId)) {
+        results.push({ ...base, reason: "hourly_capped" });
         continue;
       }
       if (people.length < minCrew) continue;
