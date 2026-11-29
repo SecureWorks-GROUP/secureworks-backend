@@ -613,6 +613,9 @@ export type DispatchSuggestedLine = {
   description: string;
   quantity: number | null;
   unit: string | null;
+  colour?: string | null;
+  profile?: string | null;
+  detail?: string | null;
 };
 
 // What the suggestion stores from each extracted item: the cleaned

@@ -1654,6 +1654,49 @@ export async function submitGroupWorkOrderHours(
   });
 }
 
+// Mirror confirmed clock-off times onto an open, unfrozen group work order so
+// crew who clock on and off on site have their group hours pre-filled too.
+// Strictly non-blocking: skips frozen/disabled/non-group jobs without failing
+// regular timesheet logging.
+export async function syncClockOffToGroupWorkOrder(
+  client: any,
+  caller: GroupCaller,
+  jobId: string,
+  timeEntry: {
+    work_date: string;
+    start_time: string;
+    finish_time: string;
+    break_minutes: number;
+  },
+): Promise<{ synced: boolean; group_id?: string }> {
+  try {
+    if (!(await groupFeatureOn(client))) return { synced: false };
+    const { data: group, error } = await client
+      .from("group_work_orders")
+      .select(GROUP_COLUMNS)
+      .eq("job_id", jobId)
+      .maybeSingle();
+    if (error || !group || group.split_frozen_at) return { synced: false };
+    if (["cancelled", "void", "voided"].includes(String(group.status || "").toLowerCase())) {
+      return { synced: false };
+    }
+    const participants = await loadParticipants(client, String(group.id));
+    if (!participants.some((p: any) => String(p.user_id) === String(caller.userId))) {
+      return { synced: false };
+    }
+    await submitGroupWorkOrderHours(client, caller, {
+      group_id: group.id,
+      work_date: timeEntry.work_date,
+      start_time: timeEntry.start_time,
+      finish_time: timeEntry.finish_time,
+      break_minutes: timeEntry.break_minutes,
+    });
+    return { synced: true, group_id: String(group.id) };
+  } catch {
+    return { synced: false };
+  }
+}
+
 export async function deleteGroupWorkOrderHours(
   client: any,
   caller: GroupCaller,
@@ -2766,7 +2809,7 @@ async function readGroupCrewHours(client: any, caller: GroupCaller, group: Recor
   const view = await loadShareView(client, group, participants);
   const ids = participants.map((row) => String(row.user_id));
   const users = ids.length ? await rowsOf(client.from("users").select("id, name").in("id", ids), "load your crew's names") : [];
-  const required = group.pay_basis === GROUP_PAY_BASIS_EMPLOYER_SUPER;
+  const required = isAllInBasis(group.pay_basis);
   const crewHours = participants.map((row) => {
     const id = String(row.user_id);
     const full = String(users.find((u) => String(u.id) === id)?.name || "").trim();
@@ -2848,7 +2891,7 @@ export async function readyUnreleasedGroupInvoiceIds(client: any): Promise<strin
   if (!(await groupFeatureOn(client))) return [];
   const groups = await rowsOf(client.from("group_work_orders")
     .select("id, pay_basis, status, split_frozen_at")
-    .eq("pay_basis", GROUP_PAY_BASIS_EMPLOYER_SUPER).neq("status", "void"),
+    .in("pay_basis", [GROUP_PAY_BASIS_EMPLOYER_SUPER, GROUP_PAY_BASIS_INCLUSIVE]).neq("status", "void"),
     "load groups to release").then((rows) => rows.filter((g) => g.split_frozen_at));
   if (!groups.length) return [];
   const released = await rowsOf(client.from("group_work_order_releases").select("group_id")
@@ -3144,10 +3187,11 @@ export async function assertGroupClientConfirmationBeforeCompletion(
     const attempt = await recordOnSite();
     if (attempt && (attempt as {recorded?:boolean}).recorded === true) capture = attempt;
   }
-  if (!(await countingSignoff(client, jobId, group))) {
+  const signoffRequired = await groupSignoffSwitchOn(client);
+  if (signoffRequired && !(await countingSignoff(client, jobId, group))) {
     throw new GroupWorkOrderError("group_client_signoff_required", "The client must sign off the current work before it can be ended. The office can record the client's signed copy or written confirmation on their behalf.", 409);
   }
-  return { grouped: Boolean(group), requiresConfirmation: true, capture };
+  return { grouped: Boolean(group), requiresConfirmation: signoffRequired, capture };
 }
 
 async function storeClientSignature(

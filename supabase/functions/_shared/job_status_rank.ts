@@ -20,6 +20,8 @@ export const JOB_STATUS_RANK: Readonly<Record<string, number>> = {
   processing: 23,
   awaiting_supplier: 24,
   order_confirmed: 25,
+  manufacturing: 25.5,
+  materials_ready: 25.8,
   schedule_install: 26,
   scheduled: 30,
   in_progress: 40,

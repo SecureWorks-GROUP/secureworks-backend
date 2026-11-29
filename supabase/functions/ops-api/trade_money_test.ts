@@ -377,3 +377,45 @@ Deno.test("history sums a recorded older split before the pricing calculator's f
   assertEquals(body.years, [{ fy_label: "FY 2024/25", total_inc_super: 22.13, paid_to_you: 19.85,
     paid_to_super: 2.28, reimbursements: 0, paid_into_bank: 18, invoices: 1 }]);
 });
+
+Deno.test("my_money: standalone group share invoices sort newest-first ahead of older weeks and carry job metadata", () => {
+  const olderWeek = tradeMoneyRow({
+    id: "inv-week-1",
+    invoice_number: "SW-INV-101",
+    week_start: "2026-11-16",
+    week_end: "2026-11-22",
+    status: "paid",
+    xero_bill_status: "PAID",
+    created_at: "2026-11-22T09:00:00Z",
+    submitted_at: "2026-11-22T09:00:00Z",
+    gross_earned: 1120,
+    super_amount: 120,
+    trade_payable: 1000,
+    amount_paid: 1000,
+    total_inc: 1000,
+  });
+  const groupShare = tradeMoneyRow({
+    id: "inv-group-1",
+    invoice_number: "SW-INV-102",
+    week_start: null,
+    week_end: null,
+    status: "submitted",
+    created_at: "2026-11-29T08:00:00Z",
+    submitted_at: "2026-11-29T08:00:00Z",
+    gross_earned: 905.15,
+    super_amount: 96.98,
+    trade_payable: 808.17,
+    amount_paid: 0,
+    total_inc: 808.17,
+    is_group_share: true,
+    job_number: "SWP-26339",
+    job_label: "Duncraig",
+  });
+  const summary = summariseTradeMoney([olderWeek, groupShare], "2026-11-29", 12);
+  assertEquals(summary.invoices.map((r) => r.id), ["inv-group-1", "inv-week-1"]);
+  assertEquals(summary.invoices[0].is_group_share, true);
+  assertEquals(summary.invoices[0].job_number, "SWP-26339");
+  assertEquals(summary.invoices[0].job_label, "Duncraig");
+  assertEquals(summary.month.invoices, 2);
+  assertEquals(summary.month.outstanding, 808.17);
+});

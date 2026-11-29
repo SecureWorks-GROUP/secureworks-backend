@@ -63,6 +63,7 @@ function makeClient(tables: Tables, opts: { errorOn?: string } = {}) {
       },
       gte: () => api,
       lte: () => api,
+      or: () => api,
       limit: (n: number) => {
         limitN = n;
         return api;
@@ -602,4 +603,24 @@ Deno.test("trade view: no budget, commission or salesperson key for any tier, th
       assertEquals(d.job.scope_json.job.quote.quote_number, "Q-1", tier);
     }
   }
+});
+
+Deno.test("accepted variation still shows the bound sealed crew scope of works with price-free variation summaries", async () => {
+  const tables = await seedRev1AcceptedRev2Saved();
+  tables.job_variations.push({
+    id: "var-1",
+    job_id: JOB_ID,
+    variation_number: 1,
+    title: "Add extra downpipe ($450)",
+    description: "Supply and fit 90mm Monument downpipe to west corner ($450 inc GST)",
+    status: "accepted",
+    accepted_at: "2026-11-12T04:00:00Z",
+  });
+  const d = await detail(tables);
+  const res = d.crew_scope_of_works;
+  assertEquals(res?.status, "accepted");
+  assertEquals(res?.page, PAGE_REV1);
+  assertEquals(res?.accepted_variations?.length, 1);
+  assertEquals(res?.accepted_variations?.[0].title, "Add extra downpipe ()");
+  assertEquals(res?.accepted_variations?.[0].description, "Supply and fit 90mm Monument downpipe to west corner ( inc GST)");
 });

@@ -56,3 +56,30 @@ Deno.test("older patio and fence scopes are untouched", () => {
   const old = _extractMaterialsFromScopeForTest({ config: { length: "6000", projection: "4000", roofing: "trimdek" } }, null);
   assertEquals(old[0].description.startsWith("Trimdek"), true);
 });
+
+Deno.test("scopeEngineSealedLines preserves colour, profile, lengths, cuts, supplier code and notes", async () => {
+  const { scopeEngineSealedLines } = await import("./scope_engine_materials.ts");
+  const out = scopeEngineSealedLines([
+    {
+      id: "l-roof",
+      description: "Solarspan 75mm Roof Panels",
+      quantity: 8,
+      unit: "sheets",
+      colour: "CB-SURFMIST",
+      profile: "Solarspan 75",
+      supplierCode: "SOL-75-SM",
+      stockLengthMm: 4200,
+      cuts: [{ qty: 8, length_mm: 4050 }],
+      finish: "Matt",
+      note_to_supplier: "Wrap individually",
+      supplierId: "lysaght",
+      supplierName: "Lysaght WA",
+    },
+  ]);
+  assertEquals(out.length, 1);
+  assertEquals(out[0].colour, "Surfmist");
+  assertEquals(out[0].profile, "Solarspan 75");
+  assertEquals(out[0].supplier_id, "lysaght");
+  assertEquals(out[0].supplier_name, "Lysaght WA");
+  assertEquals(out[0].detail, "Code: SOL-75-SM | Stock length: 4200mm | Cuts: 8 x 4050mm | Finish: Matt | Wrap individually");
+});

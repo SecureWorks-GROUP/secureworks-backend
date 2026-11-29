@@ -603,3 +603,18 @@ Deno.test("P1-13.4 sweep: an unreadable pay rule opens no group, names the reaso
   assertEquals(by.a.reason, "crew_added");
   assertEquals(fake.rows("group_work_orders").map((g) => g.id), ["g-a"]);
 });
+
+Deno.test("auto group skips hourly_capped patio jobs when job_labour_budget_v1 is on", async () => {
+  const fake = patioWorld();
+  const cappedJobId = "11111111-1111-4111-8111-111111111111";
+  const woA = fake.rows("work_orders").find((w) => w.job_id === "a");
+  if (woA) { woA.job_id = cappedJobId; (woA.jobs as any).id = cappedJobId; }
+  for (const asg of fake.rows("job_assignments")) if (asg.job_id === "a") asg.job_id = cappedJobId;
+  fake.rows("feature_flags").push({ flag_name: "job_labour_budget_v1", enabled: true });
+  fake.rows("job_budgets").push({ job_id: cappedJobId, version: 1, pay: "hourly_capped" });
+  const out = await autoGroupPatioJobs(fake.client());
+  const by = Object.fromEntries(out.results.map((r) => [r.job_id, r]));
+  assertEquals(by[cappedJobId].reason, "hourly_capped");
+  assertEquals(by.b.reason, "group_created");
+  assertEquals(fake.rows("group_work_orders").map((g) => g.job_id), ["b"]);
+});

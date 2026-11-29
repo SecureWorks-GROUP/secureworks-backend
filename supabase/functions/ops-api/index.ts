@@ -567,6 +567,7 @@ import {
 } from './makesafe_cycle_evidence.ts'
 import { extractScopeMedia, selectTradeJobMedia } from './trade_scope_media.ts'
 import { readTradeCrewScopeOfWorks, withoutSealForTrade } from './trade_crew_scope_of_works.ts'
+import { projectDispatchOrdersForTrade } from './trade_dispatch_orders.ts'
 import {
   currentMakesafeReceivableInvoicesByJobId,
   makesafeHasQualifyingCurrentDraftInvoice,
@@ -992,6 +993,7 @@ import {
   signGroupWorkOrderCrew,
   submitGroupWorkOrderFeedback,
   submitGroupWorkOrderHours,
+  syncClockOffToGroupWorkOrder,
   unfreezeGroupWorkOrder,
   voidGroupWorkOrder,
   withoutGroupJobAssignments,
@@ -47191,7 +47193,7 @@ export async function myJobs(
         )
       `
   const ASSIGNMENT_SELECT_USER = `
-        id, scheduled_date, scheduled_end, start_time, status, role, notes, assignment_type, crew_name, started_at, completed_at, added_by, self_added_status,
+        id, scheduled_date, scheduled_end, start_time, status, confirmation_status, role, notes, assignment_type, crew_name, started_at, completed_at, added_by, self_added_status,
         clocked_on_at, clocked_off_at, travel_started_at, arrived_at, break_minutes, job_phase,
         jobs:job_id (
           id, type, status, archived, client_name, client_phone, client_email,
@@ -47353,7 +47355,9 @@ export async function myJobs(
       .eq(GHOST_EXCLUDED_COLUMN, GHOST_EXCLUDED_VALUE)
       .or(_myJobsPersonalRecencyFilter(thirtyDaysAgo.toISOString().slice(0, 10)))
       .order('scheduled_date', { ascending: true })
-    assignments = res.data
+    assignments = (res.data || []).filter((row: any) =>
+      String(row?.confirmation_status || '').toLowerCase() !== 'tentative'
+    )
     error = res.error
   }
 
@@ -49292,7 +49296,32 @@ async function tradeJobDetail(
 
   // Strip pricing from PO line items — trades only see descriptions and quantities.
   // Allocated / makesafe_open also money-sanitize free-text (TRD4-REV15-002).
-  const safePOs = projectTradePurchaseOrders(posRes.data, quoteVisible)
+  // Bridge Dispatch v2 sent supplier orders so jobs ordered through Dispatch
+  // also surface their supplier, items, delivery/pickup mode, and dates to crew.
+  let dispatchTradeOrders: ReturnType<typeof projectDispatchOrdersForTrade> = []
+  try {
+    const [dEmailsRes, dBoxesRes] = await Promise.all([
+      client.from('dispatch_supplier_order_emails')
+        .select('id, supplier_id, supplier_name, status, delivery_date, body_text, order_lines, sent_at')
+        .eq('job_id', jobId)
+        .eq('status', 'sent')
+        .order('sent_at', { ascending: true }),
+      client.from('job_material_suppliers')
+        .select('supplier_id, supplier_name, delivery_date, delivery_date_confirmed_at, material_stage')
+        .eq('job_id', jobId),
+    ])
+    if (!dEmailsRes?.error && Array.isArray(dEmailsRes?.data)) {
+      dispatchTradeOrders = projectDispatchOrdersForTrade(
+        dEmailsRes.data,
+        !dBoxesRes?.error && Array.isArray(dBoxesRes?.data) ? dBoxesRes.data : [],
+        quoteVisible,
+      )
+    }
+  } catch (_e) { /* graceful fallback when dispatch tables are absent in older mocks */ }
+  const safePOs = [
+    ...projectTradePurchaseOrders(posRes.data, quoteVisible),
+    ...dispatchTradeOrders,
+  ]
 
   // Promote scope walkthroughs (and missing photos) into job_media so the
   // trade player gets a real storage_url. Awaits so this response includes
@@ -59115,6 +59144,14 @@ async function tradeLogMyJobHours(client: any, body: any, tradeUser: TradeAuthCo
       },
     })
   } catch (_e) { /* audit is non-blocking */ }
+  const groupSync = timeEntry
+    ? await syncClockOffToGroupWorkOrder(
+      client,
+      { userId: tradeUser.id, orgId: tradeUser.orgId ?? null, role: tradeUser.role || 'trade', isStaff: false },
+      jobId,
+      timeEntry,
+    )
+    : { synced: false }
   const scheduledDate = String(saved?.scheduled_date || update.scheduled_date || assignment.scheduled_date || getAWSTDate())
   return {
     ok: true,
@@ -59130,6 +59167,7 @@ async function tradeLogMyJobHours(client: any, body: any, tradeUser: TradeAuthCo
     // when the hours were logged without times.
     time_entry: timeEntry,
     week_ending: weekEndSundayFor(scheduledDate),
+    ...(groupSync.synced ? { group_hours_synced: true, group_id: groupSync.group_id } : {}),
   }
 }
 // Sunday on or after the given AWST date (matches the app's week buckets).
@@ -59896,6 +59934,45 @@ function presentTradeInvoiceSafe(inv: any, payViewOptions?: Pick<PayViewOptions,
   }
 }
 
+// Enrich standalone invoices (week_start IS NULL: group shares & legacy work orders)
+// with whether they are a group share plus the primary job's number and suburb so
+// the Crew App Invoices list labels them clearly instead of generic "One-off invoice".
+async function readStandaloneInvoiceMeta(
+  client: any,
+  rows: any[],
+): Promise<Map<string, { is_group_share: boolean; job_number: string | null; job_label: string | null }>> {
+  const meta = new Map<string, { is_group_share: boolean; job_number: string | null; job_label: string | null }>()
+  const ids = (rows || [])
+    .filter((inv: any) => inv?.id && !inv.week_start)
+    .map((inv: any) => String(inv.id))
+  if (ids.length === 0) return meta
+  try {
+    const { data: lines, error } = await client
+      .from('trade_invoice_lines')
+      .select('trade_invoice_id, line_type, group_share_id, jobs:job_id(job_number, site_suburb, client_name)')
+      .in('trade_invoice_id', ids)
+    if (error || !Array.isArray(lines)) return meta
+    for (const line of lines) {
+      const id = String(line?.trade_invoice_id || '')
+      if (!id) continue
+      const lt = String(line?.line_type || '').toLowerCase()
+      const isGroup = /group.?share/.test(lt) || Boolean(line?.group_share_id)
+      const job = line?.jobs && typeof line.jobs === 'object' ? line.jobs : null
+      const jobNum = job?.job_number ? String(job.job_number).trim() : null
+      const jobLabel = (job?.site_suburb && String(job.site_suburb).trim()) ||
+        (job?.client_name && String(job.client_name).trim()) || null
+      const cur = meta.get(id) || { is_group_share: false, job_number: null, job_label: null }
+      if (isGroup) cur.is_group_share = true
+      if (!cur.job_number && jobNum) cur.job_number = jobNum
+      if (!cur.job_label && jobLabel) cur.job_label = jobLabel
+      meta.set(id, cur)
+    }
+  } catch {
+    // Non-blocking enrichment; fall back gracefully when unavailable.
+  }
+  return meta
+}
+
 async function myTradeInvoices(client: any, userId: string) {
   const { data, error } = await client
     .from('trade_invoices')
@@ -59926,15 +60003,24 @@ async function myTradeInvoices(client: any, userId: string) {
       else reviewLinesByInvoice.set(key, [line])
     }
   }
-  const paySettings = await readTradePaySettings(client)
-  const invoices = (data || []).map(({ query_note: rawNote, ...inv }: any) => ({
-    ...presentTradeInvoiceSafe(inv, { taxSetAsidePercent: tradePayTaxPercent(paySettings), repayment: payViewRepayment(inv) }),
-    office_note: tradeInvoiceOfficeNote({ status: inv.status, query_note: rawNote }, reviewLinesByInvoice.get(String(inv.id)) || []),
-    week_ending: inv.week_end,
-    total: inv.total_inc ?? 0,
-    subtotal: inv.subtotal_ex ?? 0,
-    paid: inv.status === 'paid' || String(inv.xero_bill_status || '').toUpperCase() === 'PAID',
-  }))
+  const [paySettings, standaloneMeta] = await Promise.all([
+    readTradePaySettings(client),
+    readStandaloneInvoiceMeta(client, data || []),
+  ])
+  const invoices = (data || []).map(({ query_note: rawNote, ...inv }: any) => {
+    const m = standaloneMeta.get(String(inv.id))
+    return {
+      ...presentTradeInvoiceSafe(inv, { taxSetAsidePercent: tradePayTaxPercent(paySettings), repayment: payViewRepayment(inv) }),
+      office_note: tradeInvoiceOfficeNote({ status: inv.status, query_note: rawNote }, reviewLinesByInvoice.get(String(inv.id)) || []),
+      week_ending: inv.week_end,
+      total: inv.total_inc ?? 0,
+      subtotal: inv.subtotal_ex ?? 0,
+      paid: inv.status === 'paid' || String(inv.xero_bill_status || '').toUpperCase() === 'PAID',
+      ...(m?.is_group_share ? { is_group_share: true } : {}),
+      ...(m?.job_number ? { job_number: m.job_number } : {}),
+      ...(m?.job_label ? { job_label: m.job_label } : {}),
+    }
+  })
   return { invoices }
 }
 
@@ -59951,11 +60037,20 @@ async function myMoney(client: any, tradeUser: TradeAuthContext, params: URLSear
     client.from('users').select('id, name, abn, invoice_type, trade_details, xero_contact_id').eq('id', tradeUser.id).maybeSingle(),
     client.from('trade_invoices').select(MY_TRADE_INVOICE_COLUMNS).eq('user_id', tradeUser.id)
       .neq('invoice_kind', 'held')
-      .order('week_end', { ascending: false, nullsFirst: false }).limit(400),
+      .order('created_at', { ascending: false }).limit(400),
   ])
   if (userErr) throw userErr
   if (invErr) throw invErr
-  const money = (rows || []).map((inv: any) => tradeMoneyRow(presentTradeInvoiceSafe(inv)))
+  const standaloneMeta = await readStandaloneInvoiceMeta(client, rows || [])
+  const money = (rows || []).map((inv: any) => {
+    const m = standaloneMeta.get(String(inv.id))
+    return tradeMoneyRow({
+      ...presentTradeInvoiceSafe(inv),
+      ...(m?.is_group_share ? { is_group_share: true } : {}),
+      ...(m?.job_number ? { job_number: m.job_number } : {}),
+      ...(m?.job_label ? { job_label: m.job_label } : {}),
+    })
+  })
   const summary = summariseTradeMoney(money, today, monthsBack)
   const details = (userRow?.trade_details && typeof userRow.trade_details === 'object') ? userRow.trade_details : {}
   return {
@@ -60482,8 +60577,8 @@ async function completeJob(client: any, body: any) {
     .single()
   if (jobErr || !job) throw new Error('Job not found')
 
-  if (!['in_progress', 'scheduled', 'processing', 'accepted'].includes(job.status)) {
-    throw new Error(`Cannot complete a job with status "${job.status}". Must be in_progress, processing, scheduled, or accepted.`)
+  if (!['in_progress', 'scheduled', 'processing', 'accepted', 'order_confirmed', 'manufacturing', 'materials_ready', 'schedule_install'].includes(job.status)) {
+    throw new Error(`Cannot complete a job with status "${job.status}". Must be accepted, processing, in Dispatch prep/scheduling, scheduled, or in_progress.`)
   }
 
   // Update status + completed_at

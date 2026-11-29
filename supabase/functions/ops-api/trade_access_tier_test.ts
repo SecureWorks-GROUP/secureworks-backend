@@ -3068,6 +3068,8 @@ Deno.test("group end-work: missing or stale client confirmation leaves the job o
  const t=woodvaleSeed();const lead=viewer(LEAD,"lead_installer");
  const job=t.jobs.find((j:any)=>j.id===JOB_FENCE);job.type="patio";
  t.group_work_orders=[{id:"group-confirmation",org_id:ORG_A,job_id:JOB_FENCE,status:"open",split_frozen_at:null,hours_changed_at:"2026-11-06T05:00:00Z"}];
+ t.feature_flags=(t.feature_flags||[]).filter((f:any)=>f.flag_name!=="trade_invoice_requires_client_signoff_v1");
+ t.feature_flags.push({flag_name:"trade_invoice_requires_client_signoff_v1",enabled:true});
  const access={orgId:ORG_A,managedVerticals:[] as string[]};
  await assertRejects(()=>_tradeCompleteMyJobForTest(makeClient(t),{jobId:JOB_FENCE},lead as any,access),Error,"client must sign off the current work");
  assertEquals(job.status,"processing");
@@ -3081,13 +3083,17 @@ Deno.test("group end-work: missing or stale client confirmation leaves the job o
  t.job_client_signoffs[0].client_confirmed_on="2026-11-05";
  await assertRejects(()=>_tradeCompleteMyJobForTest(makeClient(t),{jobId:JOB_FENCE},lead as any,access),Error,"client must sign off the current work");
  assertEquals(job.status,"processing","an older dated confirmation cannot become fresh by being entered after reopening");
+ // With the sign-off gate switch off, completion succeeds without blocking on client sign-off.
+ t.feature_flags=t.feature_flags.filter((f:any)=>f.flag_name!=="trade_invoice_requires_client_signoff_v1");
+ const doneNoGate=await _tradeCompleteMyJobForTest(makeClient(t),{jobId:JOB_FENCE},lead as any,access);
+ assertEquals(job.status,"complete");assertEquals(Boolean(doneNoGate),true);
 });
 
 Deno.test("group-required patio without setup: installer completion refuses before changing the job",async()=>{
  const t=woodvaleSeed();const lead=viewer(LEAD,"lead_installer");
  const job=t.jobs.find((j:any)=>j.id===JOB_FENCE);job.type="patio";
- t.group_work_orders=[];t.feature_flags=(t.feature_flags||[]).filter((f:any)=>f.flag_name!=="patio_pay_group_only_v1");
- t.feature_flags.push({flag_name:"patio_pay_group_only_v1",enabled:true});
+ t.group_work_orders=[];t.feature_flags=(t.feature_flags||[]).filter((f:any)=>f.flag_name!=="patio_pay_group_only_v1" && f.flag_name!=="trade_invoice_requires_client_signoff_v1");
+ t.feature_flags.push({flag_name:"patio_pay_group_only_v1",enabled:true},{flag_name:"trade_invoice_requires_client_signoff_v1",enabled:true});
  await assertRejects(()=>_tradeCompleteMyJobForTest(makeClient(t),{jobId:JOB_FENCE},lead as any,{orgId:ORG_A,managedVerticals:[]}),Error,"client must sign off the current work");
  assertEquals(job.status,"processing");
 });
