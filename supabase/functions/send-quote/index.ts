@@ -1688,10 +1688,26 @@ serve(async (req: Request) => {
         }
       }
 
+      let scopeRevisionId: string | null = null
+      try {
+        const { data: revRow } = await sb
+          .from('quote_revisions')
+          .select('scope_revision_id')
+          .eq('job_document_id', latest.id)
+          .not('scope_revision_id', 'is', null)
+          .order('created_at', { ascending: false })
+          .limit(1)
+          .maybeSingle()
+        if (revRow && typeof revRow.scope_revision_id === 'string') {
+          scopeRevisionId = revRow.scope_revision_id
+        }
+      } catch (_e) { /* graceful fallback if quote_revisions unavailable */ }
+
       return jsonResponse({
         ...optionReadBack,
         status,
         quote_number: latest.quote_number,
+        scope_revision_id: scopeRevisionId,
         sent_at: latest.sent_at,
         viewed_at: latest.viewed_at,
         accepted_at: latest.accepted_at,

@@ -42,6 +42,8 @@ export type TradeCrewScopeOfWorks = {
   content_hash: string | null;
   /** n: the Scope Engine's revision number; frozen_revision_id: the seal's. */
   revision: { n: number | null; frozen_revision_id: string } | null;
+  /** Price-free approved variations on this job (shown as a banner above the sealed scope). */
+  accepted_variations?: Array<{ title: string; description: string }>;
   /** One plain line saying why nothing is shown. */
   reason: string | null;
   /** The same reason as a short code, for logs and support. */
@@ -192,6 +194,38 @@ export async function crewPageFromFrozenScope(
  * is not a Scope Engine patio record (older tools: unchanged, no read).
  * Never throws: a failed read is a reason, never a page.
  */
+async function readBoundRevisionWithAcceptedVariations(
+  client: any,
+  jobId: string,
+): Promise<{ revisionId: string; variations: Array<{ title: string; description: string }> } | null> {
+  const [docsRes, runsRes, varsRes] = await Promise.all([
+    client.from("job_documents").select("id").eq("job_id", jobId).eq("type", "quote").not("accepted_at", "is", null),
+    client.from("run_acceptances").select("status, job_document_id").eq("job_id", jobId),
+    client.from("job_variations").select("variation_number, title, description, status, accepted_at").eq("job_id", jobId),
+  ]);
+  if (docsRes.error || runsRes.error || varsRes.error) return null;
+  const acceptedDocIds = new Set<string>((docsRes.data || []).map((d: any) => String(d.id)));
+  for (const r of (runsRes.data || [])) {
+    if (r.status === "accepted" && r.job_document_id) acceptedDocIds.add(String(r.job_document_id));
+    if (r.status !== "accepted") return null;
+  }
+  if (!acceptedDocIds.size) return null;
+  const relRes = await client.from("quote_revisions")
+    .select("job_document_id, scope_revision_id")
+    .eq("job_id", jobId).in("job_document_id", [...acceptedDocIds]).not("sent_at", "is", null);
+  if (relRes.error || !Array.isArray(relRes.data)) return null;
+  const revIds = [...new Set(relRes.data.map((r: any) => str(r.scope_revision_id)).filter(Boolean))];
+  if (revIds.length !== 1) return null;
+  const stripDollars = (v: unknown) => str(v).replace(/\$\s*\d[\d,]*(?:\.\d+)?/g, "").replace(/\s{2,}/g, " ").trim();
+  const variations = (varsRes.data || [])
+    .filter((v: any) => v && (v.accepted_at || ["accepted", "invoiced"].includes(String(v.status || ""))))
+    .map((v: any) => ({
+      title: stripDollars(v.title) || (v.variation_number ? `Variation ${v.variation_number}` : "Approved variation"),
+      description: stripDollars(v.description),
+    }));
+  return { revisionId: revIds[0], variations };
+}
+
 export async function readTradeCrewScopeOfWorks(
   client: any,
   jobId: string,
@@ -203,17 +237,28 @@ export async function readTradeCrewScopeOfWorks(
     if (source.kind === "legacy") {
       return notShown("accepted_quote_not_bound_to_revision");
     }
-    if (source.kind === "unknown") return notShown(source.reason);
+    let revisionId: string | null = source.kind === "bound" ? source.revision_id : null;
+    let acceptedVariations: Array<{ title: string; description: string }> = [];
+    if (source.kind === "unknown") {
+      if (source.reason === "variation_accepted_semantics_open") {
+        const resolved = await readBoundRevisionWithAcceptedVariations(client, jobId);
+        if (!resolved) return notShown(source.reason);
+        revisionId = resolved.revisionId;
+        acceptedVariations = resolved.variations;
+      } else {
+        return notShown(source.reason);
+      }
+    }
     const { data: row, error } = await client.from("scope_revisions")
       .select("id, job_id, status, scope_canonical_text, scope_hash")
       .eq("job_id", jobId)
-      .eq("id", source.revision_id)
+      .eq("id", revisionId)
       .in("status", ["frozen", "superseded"])
       .maybeSingle();
     if (error) return notShown("accepted_revision_unreadable");
     if (!row) return notShown("accepted_revision_missing");
     if (
-      row.job_id !== jobId || row.id !== source.revision_id ||
+      row.job_id !== jobId || row.id !== revisionId ||
       typeof row.scope_canonical_text !== "string" ||
       typeof row.scope_hash !== "string" ||
       await sha256Hex(row.scope_canonical_text) !== row.scope_hash
@@ -222,7 +267,11 @@ export async function readTradeCrewScopeOfWorks(
     }
     const scope = parseScope(row.scope_canonical_text);
     if (!scope) return notShown("accepted_revision_unverified");
-    return await crewPageFromFrozenScope(scope);
+    const result = await crewPageFromFrozenScope(scope);
+    if (result.status === "accepted" && acceptedVariations.length > 0) {
+      return { ...result, accepted_variations: acceptedVariations };
+    }
+    return result;
   } catch (e) {
     console.error(
       "[ops-api] trade crew scope of works read failed:",
