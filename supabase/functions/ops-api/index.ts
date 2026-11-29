@@ -567,6 +567,7 @@ import {
 } from './makesafe_cycle_evidence.ts'
 import { extractScopeMedia, selectTradeJobMedia } from './trade_scope_media.ts'
 import { readTradeCrewScopeOfWorks, withoutSealForTrade } from './trade_crew_scope_of_works.ts'
+import { projectDispatchOrdersForTrade } from './trade_dispatch_orders.ts'
 import {
   currentMakesafeReceivableInvoicesByJobId,
   makesafeHasQualifyingCurrentDraftInvoice,
@@ -47191,7 +47192,7 @@ export async function myJobs(
         )
       `
   const ASSIGNMENT_SELECT_USER = `
-        id, scheduled_date, scheduled_end, start_time, status, role, notes, assignment_type, crew_name, started_at, completed_at, added_by, self_added_status,
+        id, scheduled_date, scheduled_end, start_time, status, confirmation_status, role, notes, assignment_type, crew_name, started_at, completed_at, added_by, self_added_status,
         clocked_on_at, clocked_off_at, travel_started_at, arrived_at, break_minutes, job_phase,
         jobs:job_id (
           id, type, status, archived, client_name, client_phone, client_email,
@@ -47353,7 +47354,9 @@ export async function myJobs(
       .eq(GHOST_EXCLUDED_COLUMN, GHOST_EXCLUDED_VALUE)
       .or(_myJobsPersonalRecencyFilter(thirtyDaysAgo.toISOString().slice(0, 10)))
       .order('scheduled_date', { ascending: true })
-    assignments = res.data
+    assignments = (res.data || []).filter((row: any) =>
+      String(row?.confirmation_status || '').toLowerCase() !== 'tentative'
+    )
     error = res.error
   }
 
@@ -49292,7 +49295,32 @@ async function tradeJobDetail(
 
   // Strip pricing from PO line items — trades only see descriptions and quantities.
   // Allocated / makesafe_open also money-sanitize free-text (TRD4-REV15-002).
-  const safePOs = projectTradePurchaseOrders(posRes.data, quoteVisible)
+  // Bridge Dispatch v2 sent supplier orders so jobs ordered through Dispatch
+  // also surface their supplier, items, delivery/pickup mode, and dates to crew.
+  let dispatchTradeOrders: ReturnType<typeof projectDispatchOrdersForTrade> = []
+  try {
+    const [dEmailsRes, dBoxesRes] = await Promise.all([
+      client.from('dispatch_supplier_order_emails')
+        .select('id, supplier_id, supplier_name, status, delivery_date, body_text, order_lines, sent_at')
+        .eq('job_id', jobId)
+        .eq('status', 'sent')
+        .order('sent_at', { ascending: true }),
+      client.from('job_material_suppliers')
+        .select('supplier_id, supplier_name, delivery_date, delivery_date_confirmed_at, material_stage')
+        .eq('job_id', jobId),
+    ])
+    if (!dEmailsRes?.error && Array.isArray(dEmailsRes?.data)) {
+      dispatchTradeOrders = projectDispatchOrdersForTrade(
+        dEmailsRes.data,
+        !dBoxesRes?.error && Array.isArray(dBoxesRes?.data) ? dBoxesRes.data : [],
+        quoteVisible,
+      )
+    }
+  } catch (_e) { /* graceful fallback when dispatch tables are absent in older mocks */ }
+  const safePOs = [
+    ...projectTradePurchaseOrders(posRes.data, quoteVisible),
+    ...dispatchTradeOrders,
+  ]
 
   // Promote scope walkthroughs (and missing photos) into job_media so the
   // trade player gets a real storage_url. Awaits so this response includes
