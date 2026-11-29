@@ -59147,7 +59147,7 @@ async function tradeLogMyJobHours(client: any, body: any, tradeUser: TradeAuthCo
   const groupSync = timeEntry
     ? await syncClockOffToGroupWorkOrder(
       client,
-      { userId: tradeUser.id, orgId: tradeUser.orgId, name: tradeUser.email || 'Trade', isOffice: false },
+      { userId: tradeUser.id, orgId: tradeUser.orgId ?? null, role: tradeUser.role || 'trade', isStaff: false },
       jobId,
       timeEntry,
     )

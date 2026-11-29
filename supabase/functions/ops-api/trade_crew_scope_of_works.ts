@@ -214,7 +214,7 @@ async function readBoundRevisionWithAcceptedVariations(
     .select("job_document_id, scope_revision_id")
     .eq("job_id", jobId).in("job_document_id", [...acceptedDocIds]).not("sent_at", "is", null);
   if (relRes.error || !Array.isArray(relRes.data)) return null;
-  const revIds = [...new Set(relRes.data.map((r: any) => str(r.scope_revision_id)).filter(Boolean))];
+  const revIds: string[] = [...new Set<string>(relRes.data.map((r: any) => str(r.scope_revision_id)).filter(Boolean))];
   if (revIds.length !== 1) return null;
   const stripDollars = (v: unknown) => str(v).replace(/\$\s*\d[\d,]*(?:\.\d+)?/g, "").replace(/\s{2,}/g, " ").trim();
   const variations = (varsRes.data || [])

@@ -3920,7 +3920,7 @@ Deno.test("inclusive_12_112_v1 group is picked up by readyUnreleasedGroupInvoice
   const baseClient = db.client();
   const client = {
     ...baseClient,
-    rpc: (name: string, args: unknown) => {
+    rpc: (name: string, args?: Record<string, unknown>) => {
       if (name === "group_work_order_release_state") return Promise.resolve({ data: { ready: true, released: false }, error: null });
       if (name === "group_work_order_share_pay") return Promise.resolve({ data: { invoice_ex: 500, super_amount: 53.57, cash_pay: 446.43, company_total_out: 500 }, error: null });
       return baseClient.rpc(name, args);

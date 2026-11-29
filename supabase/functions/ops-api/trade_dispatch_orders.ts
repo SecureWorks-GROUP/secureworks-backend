@@ -93,7 +93,7 @@ export function projectDispatchOrdersForTrade(
           : (l.quantity != null && Number.isFinite(Number(l.quantity)) ? Number(l.quantity) : null),
         unit: typeof l.unit === "string" && l.unit.trim() ? l.unit.trim() : null,
       }))
-      .filter((l) => l.description.length > 0);
+      .filter((l: { description: string }) => l.description.length > 0);
 
     out.push({
       id: `dispatch:${String(email.id)}`,
