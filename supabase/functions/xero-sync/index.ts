@@ -65,7 +65,7 @@ import { builderReferenceAnnotation, decideBuilderReference, loadBuilderReferenc
 import { parseBankSummary } from './bank_summary.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { matchPendingRequest, matchSweepRequest, readMatcherSwitch } from './match/match_run.ts'
-import { readBillAttachmentsRequest } from './bill_attachments.ts'
+import { readBillAttachments, readBillAttachmentsRequest } from './bill_attachments.ts'
 import { creditSweepRequest, syncMatchStep, type SyncMatchStepReport } from './match/credit_run.ts'
 import {
   buildMaterialsFactRow,
@@ -221,6 +221,40 @@ async function fetchWithTimeout(url: string, options: RequestInit = {}, timeoutM
     throw err
   } finally {
     clearTimeout(timer)
+  }
+}
+
+function createBillAttachmentXero(sb: ReturnType<typeof createClient>) {
+  return {
+    async list(invoiceId: string) {
+      const { accessToken, tenantId } = await getToken(sb)
+      const body = await xeroGet(`/Invoices/${encodeURIComponent(invoiceId)}/Attachments`, accessToken, tenantId)
+      const rows = Array.isArray(body?.Attachments) ? body.Attachments : []
+      return rows.map((row: any) => ({
+        attachment_id: String(row?.AttachmentID || ''),
+        file_name: typeof row?.FileName === 'string' ? row.FileName : null,
+        mime_type: typeof row?.MimeType === 'string' ? row.MimeType : null,
+        content_length: Number.isFinite(Number(row?.ContentLength)) ? Number(row?.ContentLength) : null,
+      }))
+    },
+    async download(invoiceId: string, fileName: string) {
+      const { accessToken, tenantId } = await getToken(sb)
+      const response = await xeroSyncFetch(
+        `https://api.xero.com/api.xro/2.0/Invoices/${encodeURIComponent(invoiceId)}/Attachments/${encodeURIComponent(fileName)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            'Xero-tenant-id': tenantId,
+            Accept: 'application/octet-stream',
+          },
+        },
+      )
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {})
+        throw new Error(`xero_attachment_http_${response.status}`)
+      }
+      return new Uint8Array(await response.arrayBuffer())
+    },
   }
 }
 
@@ -1322,6 +1356,21 @@ async function syncInvoices(sb: any) {
     cost_lines_match: matchRun,
     modified_since: modifiedSince,
   }), async () => {
+    // Supplier bill PDFs (email copy first, else Xero) behind xero_bill_attachment_read_v1:
+    // extract job number, PO and delivery address right before syncMatchStep so newly read
+    // PDF findings feed matcher proposals in the same sync cycle. Bounded to 10 bills/run
+    // and isolated so it can never fail syncInvoices.
+    try {
+      await readBillAttachments(sb, {
+        orgId: DEFAULT_ORG_ID,
+        limit: 10,
+        xero: createBillAttachmentXero(sb),
+      })
+    } catch (e) {
+      if (e instanceof XeroCooldownError) throw e
+      console.error('[xero-sync] bill attachments step threw')
+    }
+
     // P2-02.7: propose a job for the bills this sync changed, then queued and
     // waiting bills, then unallocated supplier credits (Follow-up 66), after the
     // paging and with one budget. Proposals only;
