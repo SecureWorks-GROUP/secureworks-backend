@@ -31,6 +31,7 @@ import {
   draftClientLinkMessage,
   officeApproveGroupHours,
   readyUnreleasedGroupInvoiceIds,
+  syncClockOffToGroupWorkOrder,
   agentCreateGroupWorkOrder,
   CLIENT_SIGNOFF_SWITCH,
   GROUP_PAY_BASIS_INCLUSIVE,
@@ -3929,4 +3930,31 @@ Deno.test("inclusive_12_112_v1 group is picked up by readyUnreleasedGroupInvoice
   assertEquals(ids, ["inv-inc-1"]);
   const mine = await readMyGroupWorkOrders(client, trade(USER_A));
   assertEquals((mine.groups as any[])[0].hours_office_approved, true);
+});
+
+Deno.test("syncClockOffToGroupWorkOrder auto-fills open group hours and skips frozen or non-group jobs", async () => {
+  const db = new Memory();
+  seedSplit(db, "open");
+  const entry = { work_date: "2026-11-28", start_time: "07:00", finish_time: "15:30", break_minutes: 30 };
+
+  // Open group + active participant -> syncs hours cleanly
+  const ok = await syncClockOffToGroupWorkOrder(db.client(), trade(USER_A), JOB, entry);
+  assertEquals(ok, { synced: true, group_id: GROUP });
+  const saved = db.rows("group_work_order_time_entries").find((r) => r.user_id === USER_A && r.work_date === "2026-11-28");
+  assert(saved);
+  assertEquals(Number(saved.hours), 8);
+
+  // Non-group job -> safely skips
+  const nonGroup = await syncClockOffToGroupWorkOrder(db.client(), trade(USER_A), "job-not-a-group", entry);
+  assertEquals(nonGroup, { synced: false });
+
+  // Frozen group -> safely skips without error or mutation
+  db.rows("group_work_orders")[0].split_frozen_at = "2026-11-28T10:00:00Z";
+  const frozen = await syncClockOffToGroupWorkOrder(db.client(), trade(USER_A), JOB, {
+    ...entry,
+    work_date: "2026-11-29",
+  });
+  assertEquals(frozen, { synced: false });
+  const notSaved = db.rows("group_work_order_time_entries").find((r) => r.work_date === "2026-11-29");
+  assertEquals(notSaved, undefined);
 });

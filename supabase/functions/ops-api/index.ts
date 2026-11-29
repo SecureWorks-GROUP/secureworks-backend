@@ -993,6 +993,7 @@ import {
   signGroupWorkOrderCrew,
   submitGroupWorkOrderFeedback,
   submitGroupWorkOrderHours,
+  syncClockOffToGroupWorkOrder,
   unfreezeGroupWorkOrder,
   voidGroupWorkOrder,
   withoutGroupJobAssignments,
@@ -59143,6 +59144,14 @@ async function tradeLogMyJobHours(client: any, body: any, tradeUser: TradeAuthCo
       },
     })
   } catch (_e) { /* audit is non-blocking */ }
+  const groupSync = timeEntry
+    ? await syncClockOffToGroupWorkOrder(
+      client,
+      { userId: tradeUser.id, orgId: tradeUser.orgId, name: tradeUser.email || 'Trade', isOffice: false },
+      jobId,
+      timeEntry,
+    )
+    : { synced: false }
   const scheduledDate = String(saved?.scheduled_date || update.scheduled_date || assignment.scheduled_date || getAWSTDate())
   return {
     ok: true,
@@ -59158,6 +59167,7 @@ async function tradeLogMyJobHours(client: any, body: any, tradeUser: TradeAuthCo
     // when the hours were logged without times.
     time_entry: timeEntry,
     week_ending: weekEndSundayFor(scheduledDate),
+    ...(groupSync.synced ? { group_hours_synced: true, group_id: groupSync.group_id } : {}),
   }
 }
 // Sunday on or after the given AWST date (matches the app's week buckets).

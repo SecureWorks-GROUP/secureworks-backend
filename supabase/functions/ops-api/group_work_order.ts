@@ -1654,6 +1654,49 @@ export async function submitGroupWorkOrderHours(
   });
 }
 
+// Mirror confirmed clock-off times onto an open, unfrozen group work order so
+// crew who clock on and off on site have their group hours pre-filled too.
+// Strictly non-blocking: skips frozen/disabled/non-group jobs without failing
+// regular timesheet logging.
+export async function syncClockOffToGroupWorkOrder(
+  client: any,
+  caller: GroupCaller,
+  jobId: string,
+  timeEntry: {
+    work_date: string;
+    start_time: string;
+    finish_time: string;
+    break_minutes: number;
+  },
+): Promise<{ synced: boolean; group_id?: string }> {
+  try {
+    if (!(await groupFeatureOn(client))) return { synced: false };
+    const { data: group, error } = await client
+      .from("group_work_orders")
+      .select(GROUP_COLUMNS)
+      .eq("job_id", jobId)
+      .maybeSingle();
+    if (error || !group || group.split_frozen_at) return { synced: false };
+    if (["cancelled", "void", "voided"].includes(String(group.status || "").toLowerCase())) {
+      return { synced: false };
+    }
+    const participants = await loadParticipants(client, String(group.id));
+    if (!participants.some((p: any) => String(p.user_id) === String(caller.userId))) {
+      return { synced: false };
+    }
+    await submitGroupWorkOrderHours(client, caller, {
+      group_id: group.id,
+      work_date: timeEntry.work_date,
+      start_time: timeEntry.start_time,
+      finish_time: timeEntry.finish_time,
+      break_minutes: timeEntry.break_minutes,
+    });
+    return { synced: true, group_id: String(group.id) };
+  } catch {
+    return { synced: false };
+  }
+}
+
 export async function deleteGroupWorkOrderHours(
   client: any,
   caller: GroupCaller,
