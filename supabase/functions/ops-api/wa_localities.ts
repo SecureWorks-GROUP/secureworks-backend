@@ -2,10 +2,8 @@
 // Source: the WA "Delivery Area" rows of the public Australian postcode and
 // locality list (github.com/matthewproctor/australianpostcodes, read
 // 2026-11-30), Cocos (Keeling) Islands left out, curly apostrophes made plain.
-// `deriveSuburbFromAddress` reads it to find a suburb in an address with no
-// comma or postcode, and the repair suburb backfill migration
-// (20261130090000_repair_jobs_site_suburb_backfill.sql) carries the same list;
-// `wa_localities_test.ts` fails if the two differ.
+// `deriveSuburbFromAddress` reads it to find the suburb in a one-line address
+// with no comma, such as Ambrose's "188A Eighth Avenue Inglewood WA".
 export const WA_LOCALITIES: readonly string[] = [
   "ABBA RIVER",
   "ABBEY",

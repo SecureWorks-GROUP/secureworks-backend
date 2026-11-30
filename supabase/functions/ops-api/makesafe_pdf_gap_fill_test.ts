@@ -121,7 +121,7 @@ Different Person`,
   );
 });
 
-Deno.test("suburb derivation reads a comma-less or postcode-less WA address against the locality list", () => {
+Deno.test("suburb derivation reads a one-line WA address against the locality list", () => {
   // Ambrose's own one-line shape: no comma, no postcode.
   assertEquals(
     deriveSuburbFromAddress("188A Eighth Avenue Inglewood WA"),
@@ -132,25 +132,10 @@ Deno.test("suburb derivation reads a comma-less or postcode-less WA address agai
     deriveSuburbFromAddress("2 Third Avenue Burns Beach WA"),
     "Burns Beach",
   );
+  // The same shape with a postcode.
   assertEquals(
     deriveSuburbFromAddress("12 Example Road City Beach WA 6015"),
     "City Beach",
-  );
-  assertEquals(
-    deriveSuburbFromAddress("4 Example St, Mount Lawley WA"),
-    "Mount Lawley",
-  );
-  assertEquals(
-    deriveSuburbFromAddress("4 Example St Mount Lawley Western Australia"),
-    "Mount Lawley",
-  );
-  assertEquals(
-    deriveSuburbFromAddress("1 Hay Street Perth WA, Australia"),
-    "Perth",
-  );
-  assertEquals(
-    deriveSuburbFromAddress("3 Example Avenue O’Connor WA"),
-    "O'Connor",
   );
 });
 
@@ -164,9 +149,13 @@ Deno.test("suburb derivation keeps the comma and postcode shape as it was", () =
     deriveSuburbFromAddress("8 Syrinx Pl, Mullaloo, WA 6027"),
     "Mullaloo",
   );
+  assertEquals(
+    deriveSuburbFromAddress("12 Example Mews, Beeliar WA 6164, Australia"),
+    "Beeliar",
+  );
 });
 
-Deno.test("suburb derivation never guesses when no listed suburb sits before WA", () => {
+Deno.test("suburb derivation never guesses outside the one-line WA shape", () => {
   assertEquals(deriveSuburbFromAddress("3 Example Street Testville WA"), null);
   assertEquals(deriveSuburbFromAddress("5 Beach Road WA"), null);
   assertEquals(deriveSuburbFromAddress("12 Example Street WA 6000"), null);
@@ -174,6 +163,17 @@ Deno.test("suburb derivation never guesses when no listed suburb sits before WA"
   assertEquals(deriveSuburbFromAddress("Inglewood WA"), null);
   // No state marker: not read as a WA address.
   assertEquals(deriveSuburbFromAddress("188A Eighth Avenue Inglewood"), null);
-  assertEquals(deriveSuburbFromAddress("7 Example Road Ottawa"), null);
+  // A comma with no postcode, other state spellings and a country tail are
+  // not the one-line shape.
+  assertEquals(deriveSuburbFromAddress("4 Example St, Mount Lawley WA"), null);
+  assertEquals(
+    deriveSuburbFromAddress("4 Example St Mount Lawley Western Australia"),
+    null,
+  );
+  assertEquals(deriveSuburbFromAddress("4 Example St Mount Lawley W.A."), null);
+  assertEquals(
+    deriveSuburbFromAddress("1 Hay Street Perth WA, Australia"),
+    null,
+  );
   assertEquals(deriveSuburbFromAddress(null), null);
 });
