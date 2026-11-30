@@ -3,6 +3,7 @@
 // never calls a model and never overwrites a populated field.
 
 import { extractClientFieldsFromPdfText } from "./makesafe_pdf_client_fields.ts";
+import { WA_LOCALITIES } from "./wa_localities.ts";
 
 export type PdfGapFillField =
   | "client_name"
@@ -121,15 +122,50 @@ function titleCaseSuburb(value: string): string {
     .replace(/\s+/g, " ");
 }
 
+// A trailing state marker with an optional postcode, after a space or comma.
+const WA_STATE_TAIL_RE =
+  /(?:\s+|\s*,\s*)(?:WA|W\.A\.?|Western Australia)(?:\s+\d{4})?\s*$/i;
+const WESTERN_AUSTRALIA_TAIL_RE = /Western Australia\s*$/i;
+const WA_LOCALITY_SET: ReadonlySet<string> = new Set(WA_LOCALITIES);
+const WA_LOCALITY_MAX_WORDS = Math.max(
+  ...WA_LOCALITIES.map((name) => name.split(" ").length),
+);
+
+// For an address with no comma before the suburb or no postcode, such as
+// Ambrose's "188A Eighth Avenue Inglewood WA": the suburb is the longest run of
+// words just before the state marker that is a WA locality. With no comma that
+// run must leave at least one word for the street. No match is no suburb.
+function deriveSuburbFromLocalityList(address: string): string | null {
+  const tail = address.match(WA_STATE_TAIL_RE);
+  if (!tail || tail.index === undefined) return null;
+  const head = address.slice(0, tail.index);
+  const commaAt = head.lastIndexOf(",");
+  const words = head.slice(commaAt + 1).replace(/[’`]/g, "'")
+    .split(/\s+/).map((word) => word.replace(/[.,;:]+$/, ""))
+    .filter(Boolean);
+  const longest = Math.min(
+    WA_LOCALITY_MAX_WORDS,
+    commaAt >= 0 ? words.length : words.length - 1,
+  );
+  for (let count = longest; count >= 1; count--) {
+    const candidate = words.slice(-count).join(" ").toUpperCase();
+    if (WA_LOCALITY_SET.has(candidate)) return titleCaseSuburb(candidate);
+  }
+  return null;
+}
+
 export function deriveSuburbFromAddress(address: string | null): string | null {
-  const withoutCountry = clean(address)?.replace(TRAILING_COUNTRY_RE, "") ||
-    null;
-  if (!withoutCountry) return null;
+  const cleaned = clean(address);
+  const withoutCountry = cleaned?.replace(TRAILING_COUNTRY_RE, "") || null;
+  if (!cleaned || !withoutCountry) return null;
   const match = withoutCountry.match(
     /,\s*([A-Za-z][A-Za-z .'-]{1,60}?)\s*,?\s*(?:WA|W\.A\.|Western Australia)\s+\d{4}\s*$/i,
   );
   const suburb = clean(match?.[1]);
-  return suburb ? titleCaseSuburb(suburb) : null;
+  if (suburb) return titleCaseSuburb(suburb);
+  return deriveSuburbFromLocalityList(
+    WESTERN_AUSTRALIA_TAIL_RE.test(cleaned) ? cleaned : withoutCountry,
+  );
 }
 
 export function gapFillFromWorkOrderPdf(

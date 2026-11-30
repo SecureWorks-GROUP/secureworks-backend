@@ -120,3 +120,60 @@ Different Person`,
     ),
   );
 });
+
+Deno.test("suburb derivation reads a comma-less or postcode-less WA address against the locality list", () => {
+  // Ambrose's own one-line shape: no comma, no postcode.
+  assertEquals(
+    deriveSuburbFromAddress("188A Eighth Avenue Inglewood WA"),
+    "Inglewood",
+  );
+  // A two-word suburb: the longest listed run wins, never the last word.
+  assertEquals(
+    deriveSuburbFromAddress("2 Third Avenue Burns Beach WA"),
+    "Burns Beach",
+  );
+  assertEquals(
+    deriveSuburbFromAddress("12 Example Road City Beach WA 6015"),
+    "City Beach",
+  );
+  assertEquals(
+    deriveSuburbFromAddress("4 Example St, Mount Lawley WA"),
+    "Mount Lawley",
+  );
+  assertEquals(
+    deriveSuburbFromAddress("4 Example St Mount Lawley Western Australia"),
+    "Mount Lawley",
+  );
+  assertEquals(
+    deriveSuburbFromAddress("1 Hay Street Perth WA, Australia"),
+    "Perth",
+  );
+  assertEquals(
+    deriveSuburbFromAddress("3 Example Avenue O’Connor WA"),
+    "O'Connor",
+  );
+});
+
+Deno.test("suburb derivation keeps the comma and postcode shape as it was", () => {
+  // Unlisted names still come back from the comma + postcode shape.
+  assertEquals(
+    deriveSuburbFromAddress("8 Example Pl, Testville, WA 6027"),
+    "Testville",
+  );
+  assertEquals(
+    deriveSuburbFromAddress("8 Syrinx Pl, Mullaloo, WA 6027"),
+    "Mullaloo",
+  );
+});
+
+Deno.test("suburb derivation never guesses when no listed suburb sits before WA", () => {
+  assertEquals(deriveSuburbFromAddress("3 Example Street Testville WA"), null);
+  assertEquals(deriveSuburbFromAddress("5 Beach Road WA"), null);
+  assertEquals(deriveSuburbFromAddress("12 Example Street WA 6000"), null);
+  // A suburb alone is not an address with a street.
+  assertEquals(deriveSuburbFromAddress("Inglewood WA"), null);
+  // No state marker: not read as a WA address.
+  assertEquals(deriveSuburbFromAddress("188A Eighth Avenue Inglewood"), null);
+  assertEquals(deriveSuburbFromAddress("7 Example Road Ottawa"), null);
+  assertEquals(deriveSuburbFromAddress(null), null);
+});
