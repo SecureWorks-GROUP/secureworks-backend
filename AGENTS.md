@@ -2722,14 +2722,17 @@ the fixture only authorises), writes through the existing typed ops-api
 and a `--mode verify` re-read that also proves board stage unchanged. Evidence:
 `docs/evidence/ses-c3-po-ruling-and-suburb-backfill-2026-08-01.md`.
 
-The forward extraction bug is still open: `makesafe_deterministic_intake.ts`
-sets `site_suburb` from the email SUBJECT only and no builder parsing rule
-defines the field, so a body-address builder keeps producing blank suburbs. The
+Deterministic intake takes `site_suburb` from the email subject when it has
+one, else derives it from the site address through `deriveSuburbFromAddress`
+(`makesafe_pdf_gap_fill.ts`, the one owner of that rule), which reads
+`, <suburb> WA <postcode>` and the comma-less `<street> <suburb> WA` shape
+(matched against `wa_localities.ts`). The
 in-repo `addressSuburb()` also misses a comma before `WA` and a trailing
 `, Australia`; `deriveSuburb()` in the backfill script handles both and is the
 reference for that fix.
 
-That extraction bug is now BACKSTOPPED, not fixed: a job the deterministic
+An address that rule cannot read still yields no suburb, and that is
+BACKSTOPPED: a job the deterministic
 runtime MINTS with an empty suburb writes an open source issue
 (`committed_without_site_suburb` ->
 `intake_exception_committed_without_site_suburb`, next action
