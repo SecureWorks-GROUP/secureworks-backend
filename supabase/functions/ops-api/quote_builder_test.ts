@@ -2637,3 +2637,121 @@ Deno.test("quote builder: the pricing settings are a goal, and a quote priced aw
   });
   assertEquals(priced(opened.scope.versions[0]), asSent);
 });
+
+Deno.test("quote builder: repair jobs return intake brief and non-superseded work order PDFs while private jobs stay untouched", async () => {
+  const store = seed();
+  const repairRow = store.jobs.find((j) => j.id === REPAIR_JOB)!;
+  repairRow.notes =
+    "  Replace 12m Colorbond Monument fence along eastern boundary  ";
+  repairRow.metadata = {
+    ...repairRow.metadata,
+    builder_work_order_value_ex_gst: 4250,
+  };
+  store.job_documents.push(
+    {
+      id: "aaaa1111-1111-4111-8111-111111111111",
+      job_id: REPAIR_JOB,
+      type: "work_order",
+      file_name: "WO-old.pdf",
+      pdf_url: "https://cdn.invalid/job-pdfs/wo-old.pdf",
+      storage_url: "https://cdn.invalid/job-pdfs/wo-old-raw.pdf",
+      created_at: "2026-10-01T00:00:00Z",
+      superseded_at: "2026-10-02T00:00:00Z",
+    },
+    {
+      id: "aaaa2222-2222-4222-8222-222222222222",
+      job_id: REPAIR_JOB,
+      type: "work_order",
+      file_name: "WO-2.pdf",
+      pdf_url: null,
+      storage_url: "https://cdn.invalid/job-pdfs/wo-2.pdf",
+      created_at: "2026-10-03T00:00:00Z",
+      superseded_at: null,
+    },
+    {
+      id: "aaaa3333-3333-4333-8333-333333333333",
+      job_id: REPAIR_JOB,
+      type: "work_order",
+      file_name: "WO-1.pdf",
+      pdf_url: "https://cdn.invalid/job-pdfs/wo-1.pdf",
+      storage_url: "https://cdn.invalid/job-pdfs/wo-1-raw.pdf",
+      created_at: "2026-10-02T00:00:00Z",
+      superseded_at: null,
+    },
+    {
+      id: "aaaa4444-4444-4444-8444-444444444444",
+      job_id: REPAIR_JOB,
+      type: "quote",
+      quote_number: "SWR-26101-Q1",
+      file_name: "SWR-26101-Q1.pdf",
+      pdf_url: "https://cdn.invalid/job-pdfs/q1.pdf",
+      created_at: "2026-10-04T00:00:00Z",
+    },
+  );
+
+  const { client } = makeFakeClient(store);
+  const madePrivate = await createQuoteBuilderPrivateJob(client, {
+    request_id: "88888888-8888-4888-8888-888888888899",
+    client_name: "Private Owner",
+    notes: "Private bathroom refresh",
+  }, ACTOR);
+  store.job_documents.push({
+    id: "aaaa5555-5555-4555-8555-555555555555",
+    job_id: madePrivate.job.id,
+    type: "work_order",
+    file_name: "unexpected.pdf",
+    pdf_url: "https://cdn.invalid/job-pdfs/unexpected.pdf",
+    created_at: "2026-10-05T00:00:00Z",
+    superseded_at: null,
+  });
+
+  // Private job keeps exact top-level keys and no repair intake brief fields.
+  const privateReply = await getQuoteBuilderJob(
+    client,
+    new URLSearchParams(`job_id=${madePrivate.job.id}`),
+    ACTOR,
+  );
+  assertEquals(Object.keys(privateReply), [
+    "job",
+    "scope",
+    "variations",
+    "photos",
+    "documents",
+  ]);
+  assertEquals("work_order_documents" in privateReply, false);
+  assertEquals("notes" in privateReply.job, false);
+  assertEquals("builder_work_order_value_ex_gst" in privateReply.job, false);
+  assertEquals("builder_work_order_value_note" in privateReply.job, false);
+
+  // Repair job returns trimmed intake notes, builder WO value + note, and live WO PDFs only.
+  const repairReply = await getQuoteBuilderJob(
+    client,
+    new URLSearchParams(`job_id=${REPAIR_JOB}`),
+    ACTOR,
+  );
+  assertEquals(
+    repairReply.job.notes,
+    "Replace 12m Colorbond Monument fence along eastern boundary",
+  );
+  assertEquals(repairReply.job.builder_work_order_value_ex_gst, 4250);
+  assert(
+    typeof repairReply.job.builder_work_order_value_note === "string" &&
+      repairReply.job.builder_work_order_value_note.length > 0,
+  );
+  assertEquals(repairReply.work_order_documents, [
+    {
+      id: "aaaa3333-3333-4333-8333-333333333333",
+      file_name: "WO-1.pdf",
+      url: "https://cdn.invalid/job-pdfs/wo-1.pdf",
+      created_at: "2026-10-02T00:00:00Z",
+    },
+    {
+      id: "aaaa2222-2222-4222-8222-222222222222",
+      file_name: "WO-2.pdf",
+      url: "https://cdn.invalid/job-pdfs/wo-2.pdf",
+      created_at: "2026-10-03T00:00:00Z",
+    },
+  ]);
+  assertEquals(repairReply.documents.length, 1);
+  assertEquals(repairReply.documents[0].quote_number, "SWR-26101-Q1");
+});

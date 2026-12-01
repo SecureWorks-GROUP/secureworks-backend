@@ -97,7 +97,7 @@ const UUID_RE =
 
 const JOB_SELECT =
   "id, org_id, job_number, type, status, client_name, client_phone, client_email, " +
-  "site_address, site_suburb, metadata, created_at, updated_at";
+  "site_address, site_suburb, notes, metadata, created_at, updated_at";
 
 const VERSION_SELECT =
   "id, org_id, job_id, kind, chain_id, version, status, title, narrative, cost_lines, " +
@@ -382,6 +382,15 @@ function jobHeader(job: any, detail: any, lane: string | null) {
     builder_purchase_order: repair?.builder_po_number ?? null,
     category: meta?.quote_builder?.category ?? null,
     created_at: job.created_at ?? null,
+    ...(lane === "repair"
+      ? {
+        notes: text(job.notes, 8000) || null,
+        builder_work_order_value_ex_gst:
+          repair?.builder_work_order_value_ex_gst ?? null,
+        builder_work_order_value_note: repair?.builder_work_order_value_note ??
+          null,
+      }
+      : {}),
   };
 }
 
@@ -623,6 +632,35 @@ export async function getQuoteBuilderJob(
     .order("created_at", { ascending: true });
   if (docsError) readError("documents read failed", docsError);
 
+  let workOrderDocuments: {
+    work_order_documents?: Array<{
+      id: string;
+      file_name: string | null;
+      url: string | null;
+      created_at: string | null;
+    }>;
+  } = {};
+  if (lane === "repair") {
+    const { data: woDocs, error: woDocsError } = await client
+      .from("job_documents")
+      .select("id, storage_url, pdf_url, file_name, created_at, superseded_at")
+      .eq("job_id", jobId)
+      .eq("type", "work_order")
+      .is("superseded_at", null)
+      .order("created_at", { ascending: true });
+    if (woDocsError) readError("work order documents read failed", woDocsError);
+    workOrderDocuments = {
+      work_order_documents: (woDocs || [])
+        .filter((d: any) => !d.superseded_at)
+        .map((d: any) => ({
+          id: d.id,
+          file_name: d.file_name ?? null,
+          url: d.pdf_url || d.storage_url || null,
+          created_at: d.created_at ?? null,
+        })),
+    };
+  }
+
   return {
     ...pricing,
     job: jobHeader(job, detail, lane),
@@ -647,6 +685,7 @@ export async function getQuoteBuilderJob(
       version_id: d.metadata?.quote_builder_version_id ?? null,
       created_at: d.created_at ?? null,
     })),
+    ...workOrderDocuments,
   };
 }
 
