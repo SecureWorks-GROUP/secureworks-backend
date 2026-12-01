@@ -77,6 +77,7 @@ X15 now has separate read-only preview and privileged apply tools. Apply require
 ### X7 · Push an expense bill
 
 - `ops-api/index.ts :: pushExpenseToXero :: POST /Invoices`
+- `ops-api/expense_reimbursement_fast.ts :: processFastPersonalReimbursement :: POST /Invoices` (fast personal-card trade reimbursement DRAFT bill on save, behind `fast_trade_reimbursement_v1`)
 
 ### X8 · Push or email a purchase order in Xero
 

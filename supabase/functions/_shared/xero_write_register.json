@@ -90,10 +90,11 @@
       "id": "X7",
       "write": "Push an expense bill",
       "owner": "CFO",
-      "gate_today": "Expense approved (Shaun for a job, Jan for stock); push by admin, owner or ops_manager; DRAFT only",
+      "gate_today": "Expense approved (Shaun for a job, Jan for stock); push by admin, owner or ops_manager; or fast personal-card reimbursement on trade save behind fast_trade_reimbursement_v1; DRAFT only",
       "cfo_confirmed": true,
       "call_sites": [
-        "ops-api/index.ts :: pushExpenseToXero :: POST /Invoices"
+        "ops-api/index.ts :: pushExpenseToXero :: POST /Invoices",
+        "ops-api/expense_reimbursement_fast.ts :: processFastPersonalReimbursement :: POST /Invoices"
       ],
       "changes_books": "draft_only",
       "sends_outside": false
