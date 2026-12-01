@@ -28,6 +28,7 @@ import { insertCapturedEvidence } from "../_shared/evidence/capture_guard.ts";
 
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createOrgConfigXeroCooldownStore, createXeroCooldownFetch, XeroCooldownError, xeroAppKey, xeroRateLimitDetails, xeroRateLimitError } from '../_shared/xero_cooldown.ts'
+import { handlePublicDeliveryConfirm } from './delivery_confirm.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { verifyServiceCredential } from '../_shared/service_credential.ts'
 import { XeroQuoteWriteError, xeroQuoteFailureWarning } from './xero_quote_outcome.ts'
@@ -886,6 +887,11 @@ serve(async (req: Request) => {
   const sb = createClient(SUPABASE_URL, SUPABASE_SERVICE_KEY)
 
   try {
+    // Public token-scoped Client Delivery Notice & On-Site Arrival Confirmation.
+    if (path === 'delivery-confirm') {
+      return await handlePublicDeliveryConfirm(req, sb)
+    }
+
     // ── Auth (only for send/send-invoice/send-runs — view/accept/decline are public client endpoints) ──
     // Two caller classes are accepted (mirrors ops-api staff + shared-key):
     //   api_key — the master SW_API_KEY (ops dashboard, patio tool, agents) or the

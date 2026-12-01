@@ -621,10 +621,21 @@ export type DispatchBoardSupplierBox = {
   payment_reopened_at?: string | null;
   // ASAP or Pick a date (migration 20261030120000_dispatch_v2_box_date_mode.sql).
   order_date_mode?: string | null;
+  // Follow-up & on-site proof (migration 20261201110000_dispatch_site_check_delivery_plan.sql).
+  last_followup_at?: string | null;
+  last_followup_kind?: string | null;
+  remittance_sent_at?: string | null;
+  pre_delivery_checked_at?: string | null;
+  on_site_confirmed_at?: string | null;
+  on_site_confirmed_by?: string | null;
+  on_site_source?: string | null;
+  on_site_note?: string | null;
+  on_site_issue_flag?: boolean | null;
+  on_site_issue_note?: string | null;
 };
 
 export const DISPATCH_BOARD_BOX_SELECT =
-  "id, job_id, supplier_id, supplier_name, position, created_at, delivery_date, delivery_date_confirmed_at, delivery_date_source, delivery_date_set_at, delivery_date_set_by_email, material_stage, material_stage_set_at, material_stage_set_by_email, paid_at, paid_by_email, pay_on, pay_on_set_at, pay_on_set_by_email, payment_reopened_at, order_date_mode";
+  "id, job_id, supplier_id, supplier_name, position, created_at, delivery_date, delivery_date_confirmed_at, delivery_date_source, delivery_date_set_at, delivery_date_set_by_email, material_stage, material_stage_set_at, material_stage_set_by_email, paid_at, paid_by_email, pay_on, pay_on_set_at, pay_on_set_by_email, payment_reopened_at, order_date_mode, last_followup_at, last_followup_kind, remittance_sent_at, pre_delivery_checked_at, on_site_confirmed_at, on_site_confirmed_by, on_site_source, on_site_note, on_site_issue_flag, on_site_issue_note";
 
 // The material lines in the boxes, only for the material stage: which lines
 // are still to be ordered, and when each last changed.
@@ -817,6 +828,15 @@ export type DispatchArrivalOrder = {
   // A reply that came in but said too little to move a box at Sent to
   // supplier (no PDF, date or price): shown as a note.
   material_stage_reply_note: DispatchMaterialStageReplyNote | null;
+  // Follow-up & on-site confirmation fields (optional for backwards compatibility).
+  last_followup_at?: string | null;
+  last_followup_kind?: string | null;
+  remittance_sent_at?: string | null;
+  pre_delivery_checked_at?: string | null;
+  on_site_confirmed_at?: string | null;
+  on_site_source?: string | null;
+  on_site_issue_flag?: boolean;
+  on_site_issue_note?: string | null;
   // A pickup on the install's first day: the screen leaves Materials ready
   // out of the box's strip and picker. Always false for a purchase order.
   skips_ready: boolean;
@@ -1116,6 +1136,14 @@ export function dispatchArrival(
       box_date_set_by_email: boxDate
         ? text(box.delivery_date_set_by_email)
         : null,
+      last_followup_at: text(box.last_followup_at),
+      last_followup_kind: text(box.last_followup_kind),
+      remittance_sent_at: text(box.remittance_sent_at),
+      pre_delivery_checked_at: text(box.pre_delivery_checked_at),
+      on_site_confirmed_at: text(box.on_site_confirmed_at),
+      on_site_source: text(box.on_site_source),
+      on_site_issue_flag: box.on_site_issue_flag === true,
+      on_site_issue_note: text(box.on_site_issue_note),
       fulfilment: sent?.fulfilment ?? null,
       material_stage: view.key,
       material_stage_source: view.source,
@@ -1298,6 +1326,25 @@ export type DispatchBoardRow = {
   // Items 17 and 5: what shows under Supplier replied without opening the
   // job (dispatchBoardReplies).
   replies: DispatchBoardReplies;
+  // Pre-Order Site Check & Delivery Plan summary (optional).
+  site_check?: {
+    status: string;
+    completed_at: string | null;
+    completed_by_user_id: string | null;
+    waived_at: string | null;
+    fee_amount_ex: number;
+  } | null;
+  delivery_plan?: {
+    client_type: string;
+    drop_zone: string | null;
+    drop_zone_note: string | null;
+    authority_to_leave: boolean;
+    notice_sent_at: string | null;
+    client_response_kind: string | null;
+    client_confirmed_at: string | null;
+    arrival_response_kind: string | null;
+    arrival_confirmed_at: string | null;
+  } | null;
 };
 
 export type DispatchBoardReplies = {
@@ -1399,6 +1446,8 @@ export type DispatchBoardContext = {
   // Open delivery date suggestions by job id (item 5a); null or left out =
   // not read.
   suggestionsByJob?: Map<string, any[]> | null;
+  siteChecksByJob?: Map<string, any> | null;
+  deliveryPlansByJob?: Map<string, any> | null;
 };
 
 // The board fields of one job for the view asked for, or null when the job is
@@ -1486,6 +1535,48 @@ export function dispatchBoardRow(
       ctx.repliesByJob ? ctx.repliesByJob.get(id) || [] : null,
       ctx.suggestionsByJob ? ctx.suggestionsByJob.get(id) || [] : null,
     ),
+    ...(ctx.siteChecksByJob
+      ? {
+        site_check: (() => {
+          const sc = ctx.siteChecksByJob!.get(id);
+          return sc
+            ? {
+              status: String(sc.status || "pending"),
+              completed_at: text(sc.completed_at),
+              completed_by_user_id: text(sc.completed_by_user_id),
+              waived_at: text(sc.waived_at),
+              fee_amount_ex: Number(sc.fee_amount_ex ?? 100),
+            }
+            : {
+              status: "pending",
+              completed_at: null,
+              completed_by_user_id: null,
+              waived_at: null,
+              fee_amount_ex: 100,
+            };
+        })(),
+      }
+      : {}),
+    ...(ctx.deliveryPlansByJob
+      ? {
+        delivery_plan: (() => {
+          const dp = ctx.deliveryPlansByJob!.get(id);
+          return dp
+            ? {
+              client_type: String(dp.client_type || "homeowner"),
+              drop_zone: text(dp.drop_zone),
+              drop_zone_note: text(dp.drop_zone_note),
+              authority_to_leave: dp.authority_to_leave === true,
+              notice_sent_at: text(dp.notice_sent_at),
+              client_response_kind: text(dp.client_response_kind),
+              client_confirmed_at: text(dp.client_confirmed_at),
+              arrival_response_kind: text(dp.arrival_response_kind),
+              arrival_confirmed_at: text(dp.arrival_confirmed_at),
+            }
+            : null;
+        })(),
+      }
+      : {}),
   };
 }
 
@@ -1684,6 +1775,8 @@ export type DispatchBoardExtras = {
   replies?: ReadResult<any>;
   // The open delivery date suggestions (item 5a). Left out = not read.
   suggestions?: ReadResult<any>;
+  siteChecks?: ReadResult<any>;
+  deliveryPlans?: ReadResult<any>;
 };
 
 // The reads only the v2 board makes, for the jobs the list read returned:
@@ -1712,7 +1805,7 @@ export async function loadDispatchBoardExtras(
     ids,
     "pipeline.dispatch_board",
   );
-  const [events, boxes, orders, sent, lines] = await Promise.all([
+  const [events, boxes, orders, sent, lines, siteChecks, deliveryPlans] = await Promise.all([
     safeRead<DispatchBoardStageEvent>(() =>
       fetchAllRowsInChunks<DispatchBoardStageEvent>(
         ids,
@@ -1770,6 +1863,28 @@ export async function loadDispatchBoardExtras(
         "id",
       )
     ),
+    safeRead<any>(() =>
+      fetchAllRowsInChunks<any>(
+        ids,
+        (chunk) =>
+          client.from("job_pre_order_site_checks")
+            .select("id, job_id, status, completed_at, completed_by_user_id, waived_at, fee_amount_ex")
+            .in("job_id", chunk),
+        "pipeline.dispatch_board_site_checks",
+        "id",
+      )
+    ),
+    safeRead<any>(() =>
+      fetchAllRowsInChunks<any>(
+        ids,
+        (chunk) =>
+          client.from("job_delivery_plans")
+            .select("id, job_id, client_type, drop_zone, drop_zone_note, authority_to_leave, notice_sent_at, client_response_kind, client_confirmed_at, arrival_response_kind, arrival_confirmed_at")
+            .in("job_id", chunk),
+        "pipeline.dispatch_board_delivery_plans",
+        "id",
+      )
+    ),
   ]);
   for (
     const [label, result] of [
@@ -1797,6 +1912,8 @@ export async function loadDispatchBoardExtras(
     accountEntries: await accountEntries,
     replies: await replies,
     suggestions: await suggestions,
+    siteChecks,
+    deliveryPlans,
   };
 }
 
@@ -2058,6 +2175,12 @@ export function applyDispatchBoard(
       : null,
     suggestionsByJob: extras.suggestions && !extras.suggestions.error
       ? groupByJob(extras.suggestions.data)
+      : null,
+    siteChecksByJob: extras.siteChecks && !extras.siteChecks.error
+      ? new Map((extras.siteChecks.data || []).map((r: any) => [String(r.job_id), r]))
+      : null,
+    deliveryPlansByJob: extras.deliveryPlans && !extras.deliveryPlans.error
+      ? new Map((extras.deliveryPlans.data || []).map((r: any) => [String(r.job_id), r]))
       : null,
   };
   const kept: any[] = [];

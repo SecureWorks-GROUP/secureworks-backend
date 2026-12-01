@@ -71,6 +71,7 @@ import { readWorkOrderCapScope } from "./work_order_cap_scope.ts";
 export const NOT_AGAINST_WORK_ORDER_LINE_TYPES: ReadonlySet<string> = new Set([
   "commission",
   "reimbursement",
+  "pre_order_site_check",
 ]);
 
 export function countsAgainstWorkOrder(lineType: unknown): boolean {

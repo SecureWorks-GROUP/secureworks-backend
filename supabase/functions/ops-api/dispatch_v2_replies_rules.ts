@@ -1133,10 +1133,34 @@ export function matchEmail(
     (!o.sent_at || !email.received_at ||
       Date.parse(o.sent_at) <= Date.parse(email.received_at))
   );
-  // Accounts or marketing mail is never guessed to an open order (option B):
-  // a tax invoice is not a reply to confirm. It waits, unguessed, in the
-  // hidden "other" list with the open orders as candidates to assign.
+  // Accounts or marketing mail is only guessed when it explicitly names a
+  // unique open order's street address (score >= 3), e.g. a supplier invoice
+  // or POD sent to finance@ naming the job's delivery street. Generic
+  // statements/invoices with no address match stay unguessed in the other list.
   if (open.length > 0 && looksLikeAccountsMail(email.from_email, email.subject)) {
+    const haystack = `${email.subject}\n${email.body}`;
+    const scored = open.map((o) => ({
+      o,
+      ...jobScore(inputs.jobsById.get(o.job_id), haystack),
+    })).sort((a, b) => b.score - a.score);
+    const top = scored[0];
+    if (top && top.score >= 3 && (scored.length === 1 || scored[1].score < top.score)) {
+      return {
+        state: "needs_confirmation",
+        rung: "best_guess",
+        job_id: top.o.job_id,
+        job_number: top.o.job_number,
+        order_id: top.o.order_id,
+        reason: `Mentions the job's ${top.reason}`,
+        candidates: scored.slice(0, 5).map((s) =>
+          candidateOf(
+            s.o,
+            inputs.jobsById.get(s.o.job_id),
+            s.score > 0 ? s.reason : "open order",
+          )
+        ),
+      };
+    }
     return {
       state: "unmatched",
       rung: null,
@@ -1191,6 +1215,35 @@ export function matchEmail(
       reason: `${open.length} open orders with this supplier`,
       candidates,
     };
+  }
+  // 5. Fallback for fresh group-inbox supplier emails (no open sent order yet):
+  // surface any active job whose street address uniquely appears in the email
+  // so Shaun gets a 1-click suggestion in the tray instead of an empty list.
+  if (inputs.jobsById.size > 0 && !looksLikeAccountsMail(email.from_email, email.subject)) {
+    const haystack = `${email.subject}\n${email.body}`;
+    const jobHits: Array<{ job: JobHint; score: number; reason: string }> = [];
+    for (const job of inputs.jobsById.values()) {
+      const scored = jobScore(job, haystack);
+      if (scored.score >= 3) jobHits.push({ job, ...scored });
+    }
+    jobHits.sort((a, b) => b.score - a.score);
+    if (jobHits.length > 0) {
+      return {
+        state: "unmatched",
+        rung: null,
+        reason: sender.supplier_name
+          ? `No open order with ${sender.supplier_name} (mentions ${jobHits[0].job.job_number ?? jobHits[0].reason})`
+          : "Supplier not known",
+        candidates: jobHits.slice(0, 3).map((h) => ({
+          order_id: null,
+          job_id: h.job.job_id,
+          job_number: h.job.job_number,
+          client_name: h.job.client_name,
+          supplier_name: sender.supplier_name ?? null,
+          reason: h.reason,
+        })),
+      };
+    }
   }
   return {
     state: "unmatched",

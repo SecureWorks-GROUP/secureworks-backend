@@ -40,10 +40,7 @@ export const PDF_FILES_PER_EMAIL = 3;
 export const PDF_EMAILS_PER_RUN = 10;
 
 // Our job numbers as a PDF prints them: SWF (fencing), SWP (patio) or SWR
-// (repair), an optional hyphen or space, then 4 to 7 digits. Upper case only
-// (a supplier's system prints our reference as we gave it). The character
-// before may be a lower-case letter, because PDF text often runs a label into
-// the number ("YourRefSWF-261586"), but never a capital or a digit.
+// (repair), an optional hyphen or space, then 4 to 7 digits.
 const PDF_JOB_NUMBER_RE = /(?<![A-Z0-9])SW([FPR])[- ]?(\d{4,7})(?!\d)/g;
 
 /** Our job numbers in a PDF's text, normalised to SWF-261586, distinct, in

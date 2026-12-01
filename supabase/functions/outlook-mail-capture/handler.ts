@@ -233,9 +233,14 @@ export function liveCaptureDeps(deps: HandlerDeps): CaptureDeps {
       return !error && data === true;
     },
     async sources() {
+      // Poll shared/group mailboxes (owner_privacy=false) BEFORE personal owner mailboxes
+      // so supplier emails CC'd to both a shared inbox and jan@/marnin@ are classified
+      // as staff_only and visible to Dispatch instead of deduplicating under restricted_pii.
       const { data, error } = await supabase.from("monitored_mailboxes")
         .select("email,source_key,kind,scope_label,owner_privacy")
-        .eq("enabled", true).eq("status", "active").order("source_key");
+        .eq("enabled", true).eq("status", "active")
+        .order("owner_privacy", { ascending: true })
+        .order("source_key", { ascending: true });
       if (error) throw dbError("sources_unreadable");
       return (data ?? []) as SourceRow[];
     },

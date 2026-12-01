@@ -66,6 +66,8 @@ const KNOWN_GROUP_ADDRESSES = new Set([
   "ses@secureworkswa.com.au",
   "fencing@secureworkswa.com.au",
   "patios@secureworkswa.com.au",
+  "finance@secureworkswa.com.au",
+  "approvals@secureworkswa.com.au",
 ]);
 
 export type ApprovedSendChannel = "email" | "sms";
