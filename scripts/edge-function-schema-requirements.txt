@@ -1123,6 +1123,7 @@ ops-api|supabase/migrations/20261113120000_job_schedule_reminders.sql|policy|job
 ops-api|supabase/migrations/20261113120000_job_schedule_reminders.sql|table|job_schedule_reminder_runs
 ops-api|supabase/migrations/20261113120000_job_schedule_reminders.sql|policy|job_schedule_reminder_runs.job_schedule_reminder_runs_service_role_all
 ops-api|supabase/migrations/20261113120000_job_schedule_reminders.sql|function|trigger_job_schedule_reminders
+ops-api|supabase/migrations/20261201120000_job_schedule_reminder_weekly_switch.sql|column|job_closeout_settings.schedule_reminder_weekly_mode
 # Dispatch v2 Tweak 1: the order-confirmed step remembers each crew pickup line
 # it wrote (dispatch_v2_order_confirmed_write.ts), so ops-api must not deploy
 # ahead of the table.
