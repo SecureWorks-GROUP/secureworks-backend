@@ -18,6 +18,7 @@ import {
   priorTextWindowStart,
   readScheduleReminderJobDayEvents,
   readScheduleReminderMode,
+  readScheduleReminderWeeklyMode,
   readScheduleReminderPriorTexts,
   type ReminderCandidate,
   reminderDateWords,
@@ -306,6 +307,7 @@ function harness(
   candidates: ReminderCandidate[] | null,
   opts: {
     mode?: "off" | "live";
+    weeklyMode?: "off" | "live";
     dayEvents?: any;
     shared?: boolean | null;
     prior?: Record<string, any[] | null>;
@@ -321,6 +323,7 @@ function harness(
   const deps: ScheduleReminderDeps = {
     now: () => NOON,
     readMode: () => Promise.resolve(opts.mode ?? "live"),
+    readWeeklyMode: () => Promise.resolve(opts.weeklyMode ?? "live"),
     loadCandidates: () => Promise.resolve(candidates),
     readJobDayEvents: (jobId) => {
       calls.push(`events:${jobId}`);
@@ -432,6 +435,49 @@ Deno.test("live: the day-before text for tomorrow's job (a Saturday send for a S
     reminderMessage("day_before", "Jane", "2026-11-14", false),
   );
   assertEquals(h.calls.includes("prior:c-1:2026-11-12T16:00:00.000Z"), true);
+});
+
+Deno.test("weekly switch off: no weekly text, recorded as paused; the day-before text still goes", async () => {
+  const h = harness(
+    [cand("1", [work("2026-11-27")]), cand("2", [work("2026-11-14")])],
+    { weeklyMode: "off" },
+  );
+  const r: any = await jobScheduleReminderSweep(h.deps, LIVE);
+  assertEquals(r.weekly_mode, "off");
+  assertEquals(h.sent.length, 1);
+  assertEquals(h.sent[0].contactId, "c-2");
+  assertEquals(
+    h.sent[0].message,
+    reminderMessage("day_before", "Jane", "2026-11-14", false),
+  );
+  assertEquals(h.calls.some((c) => c.endsWith(":1") || c.includes(":c-1")), false);
+  assertEquals(h.runs[0].detail.not_due, [{
+    job_number: r.results[0].job_number,
+    job_id: "1",
+    action: "weekly_text_paused",
+    detail: { first_work_day: "2026-11-27" },
+  }]);
+});
+
+Deno.test("weekly switch live: the weekly and the day-before text both go", async () => {
+  const h = harness(
+    [cand("1", [work("2026-11-27")]), cand("2", [work("2026-11-14")])],
+    { weeklyMode: "live" },
+  );
+  await jobScheduleReminderSweep(h.deps, LIVE);
+  assertEquals(h.sent.map((s) => s.contactId), ["c-1", "c-2"]);
+  assertEquals(h.finished.map((f) => f.row.kind), ["weekly", "day_before"]);
+});
+
+Deno.test("master switch off: nothing sends whatever the weekly switch says", async () => {
+  const h = harness(
+    [cand("1", [work("2026-11-27")]), cand("2", [work("2026-11-14")])],
+    { mode: "off", weeklyMode: "live" },
+  );
+  const r: any = await jobScheduleReminderSweep(h.deps, LIVE);
+  assertEquals(r.reason, "switched_off");
+  assertEquals(h.sent, []);
+  assertEquals(h.calls, []);
 });
 
 Deno.test("a second run the same day finds the claim taken and sends nothing", async () => {
@@ -825,6 +871,32 @@ Deno.test("the switch reads only 'live' as on; anything else or a failed read is
   assertEquals(await readScheduleReminderMode(at(null)), "off");
   assertEquals(
     await readScheduleReminderMode(
+      fakeClient({
+        job_closeout_settings: { data: null, error: { message: "42703" } },
+      }),
+    ),
+    "off",
+  );
+});
+
+Deno.test("the weekly switch reads only 'live' as on; anything else or a failed read is off", async () => {
+  const at = (row: any) =>
+    fakeClient({ job_closeout_settings: { data: row, error: null } });
+  assertEquals(
+    await readScheduleReminderWeeklyMode(
+      at({ schedule_reminder_weekly_mode: "live" }),
+    ),
+    "live",
+  );
+  assertEquals(
+    await readScheduleReminderWeeklyMode(
+      at({ schedule_reminder_weekly_mode: "off" }),
+    ),
+    "off",
+  );
+  assertEquals(await readScheduleReminderWeeklyMode(at(null)), "off");
+  assertEquals(
+    await readScheduleReminderWeeklyMode(
       fakeClient({
         job_closeout_settings: { data: null, error: { message: "42703" } },
       }),
