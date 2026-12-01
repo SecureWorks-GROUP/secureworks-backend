@@ -18,8 +18,8 @@ import {
   priorTextWindowStart,
   readScheduleReminderJobDayEvents,
   readScheduleReminderMode,
-  readScheduleReminderWeeklyMode,
   readScheduleReminderPriorTexts,
+  readScheduleReminderWeeklyMode,
   type ReminderCandidate,
   reminderDateWords,
   reminderKindForToday,
@@ -450,7 +450,10 @@ Deno.test("weekly switch off: no weekly text, recorded as paused; the day-before
     h.sent[0].message,
     reminderMessage("day_before", "Jane", "2026-11-14", false),
   );
-  assertEquals(h.calls.some((c) => c.endsWith(":1") || c.includes(":c-1")), false);
+  assertEquals(
+    h.calls.some((c) => c.endsWith(":1") || c.includes(":c-1")),
+    false,
+  );
   assertEquals(h.runs[0].detail.not_due, [{
     job_number: r.results[0].job_number,
     job_id: "1",

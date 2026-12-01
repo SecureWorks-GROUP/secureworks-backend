@@ -417,7 +417,10 @@ export async function jobScheduleReminderSweep(
       job_number: c.job.job_number ?? null,
     };
     try {
-      results.push({ ...base, ...(await remindOne(deps, c, today, dryRun, weeklyMode)) });
+      results.push({
+        ...base,
+        ...(await remindOne(deps, c, today, dryRun, weeklyMode)),
+      });
     } catch (e) {
       results.push({
         ...base,

@@ -28,8 +28,9 @@ Scheduled:
   sweep result is `weekly_text_paused`. Any other day sends nothing, and a job
   with no work booking from today on gets nothing (`no_work_booking`).
 
-A job starting 27 Nov is texted on 13, 20 and 26 Nov; one starting 23 Nov on
-16 and 22 Nov; one starting 18 Nov on 17 Nov.
+With the weekly text live, a job starting 27 Nov is texted on 13, 20 and 26
+Nov; one starting 23 Nov on 16 and 22 Nov; one starting 18 Nov on 17 Nov. With
+it off, each is texted only on the day before.
 
 ## When it is held
 
