@@ -223,6 +223,8 @@ const LINE_SELECT =
 const SCOPE_REVISION_KINDS = new Set(["fence_scope_revision", "patio_scope_revision"]);
 const BOX_SELECT =
   "id, supplier_id, supplier_name, position, is_main_supplier, created_at, delivery_date, delivery_date_set_at, delivery_date_confirmed_at, material_stage, material_stage_set_at, material_stage_set_by_email, paid_at, paid_by_email, pay_on, pay_on_set_at, pay_on_set_by_email, payment_reopened_at, order_date_mode, order_date_mode_set_at, order_date_mode_set_by_email";
+const BOX_SELECT_EXTENDED = BOX_SELECT +
+  ", last_followup_at, last_followup_kind, remittance_sent_at, pre_delivery_checked_at, on_site_confirmed_at, on_site_confirmed_by, on_site_source, on_site_note, on_site_issue_flag, on_site_issue_note";
 const PHOTO_SELECT =
   "id, job_id, supplier_id, file_name, content_type, size_bytes, storage_path, created_at, created_by_email";
 const EMAIL_SELECT =
@@ -580,21 +582,35 @@ async function readBudgetCostView(client: any, jobId: string, lines: any[]): Pro
 }
 
 async function readBoxes(client: any, jobId: string): Promise<any[]> {
-  const { data, error } = await client.from("job_material_suppliers")
-    .select(BOX_SELECT)
+  let { data, error } = await client.from("job_material_suppliers")
+    .select(BOX_SELECT_EXTENDED)
     .eq("job_id", jobId)
     .order("position", { ascending: true })
     .order("created_at", { ascending: true });
+  if (error && String((error as any)?.code ?? "") === "42703") {
+    ({ data, error } = await client.from("job_material_suppliers")
+      .select(BOX_SELECT)
+      .eq("job_id", jobId)
+      .order("position", { ascending: true })
+      .order("created_at", { ascending: true }));
+  }
   if (error) readFailed("supplier boxes read", error);
   return data || [];
 }
 
 async function readBox(client: any, jobId: string, supplierId: string) {
-  const { data, error } = await client.from("job_material_suppliers")
-    .select(BOX_SELECT)
+  let { data, error } = await client.from("job_material_suppliers")
+    .select(BOX_SELECT_EXTENDED)
     .eq("job_id", jobId)
     .eq("supplier_id", supplierId)
     .maybeSingle();
+  if (error && String((error as any)?.code ?? "") === "42703") {
+    ({ data, error } = await client.from("job_material_suppliers")
+      .select(BOX_SELECT)
+      .eq("job_id", jobId)
+      .eq("supplier_id", supplierId)
+      .maybeSingle());
+  }
   if (error) readFailed("supplier box read", error);
   return data || null;
 }
@@ -1021,6 +1037,17 @@ export async function readDispatchV2Materials(
           set_by_email: box.order_date_mode_set_by_email ?? null,
           derived: view.date_mode_derived,
         },
+        box_id: box.id ?? null,
+        last_followup_at: box.last_followup_at ?? null,
+        last_followup_kind: box.last_followup_kind ?? null,
+        remittance_sent_at: box.remittance_sent_at ?? null,
+        pre_delivery_checked_at: box.pre_delivery_checked_at ?? null,
+        on_site_confirmed_at: box.on_site_confirmed_at ?? null,
+        on_site_confirmed_by: box.on_site_confirmed_by ?? null,
+        on_site_source: box.on_site_source ?? null,
+        on_site_note: box.on_site_note ?? null,
+        on_site_issue_flag: box.on_site_issue_flag === true,
+        on_site_issue_note: box.on_site_issue_note ?? null,
       };
     }),
     // Sent order emails whose supplier box was taken off the job with the X
