@@ -63,6 +63,8 @@ const KNOWN_GROUP_ADDRESSES = new Set([
   'ses@secureworkswa.com.au',
   'fencing@secureworkswa.com.au',
   'patios@secureworkswa.com.au',
+  'finance@secureworkswa.com.au',
+  'approvals@secureworkswa.com.au',
 ])
 
 const LEGACY_REPLY_FIELDS = [
@@ -1953,6 +1955,112 @@ export async function sendCapturingThreadIds(
   return ids
 }
 
+// Dispatch v2 thread reply (follow-up, remittance, 48h check): finds the latest
+// live Graph message in `mailbox` matching `threadConversationId` or
+// `threadInternetMessageId`, calls Graph createReply so the supplier sees the
+// original order thread intact, patches recipients/body, attaches any files
+// (remittance PDF or drop-zone photo), and sends. Falls back to a fresh
+// captured-thread send if the original message is no longer in Graph.
+export async function sendDispatchThreadReply(
+  mailbox: string,
+  body: Record<string, unknown>,
+  attachments: GraphFileAttachment[],
+): Promise<OutlookSentIds & { threaded: boolean }> {
+  const to = splitRecipientInput(body.to, 'to', true)
+  const cc = splitRecipientInput(body.cc, 'cc')
+  const subject = nonEmptyString(body.subject, 'subject')
+  const htmlBody = nonEmptyString(body.htmlBody, 'htmlBody')
+  const signedHtml = composeSignedHtml(htmlBody, mailbox, body.signature)
+  const threadConvId = typeof body.thread_conversation_id === 'string' ? body.thread_conversation_id.trim() : ''
+  const threadInternetId = typeof body.thread_internet_message_id === 'string' ? body.thread_internet_message_id.trim() : ''
+  const odataQuote = (s: string) => s.replace(/'/g, "''")
+
+  let sourceMessageId: string | null = null
+  if (threadConvId) {
+    try {
+      const q = encodeURIComponent(`conversationId eq '${odataQuote(threadConvId)}'`)
+      const r = await graphRequest(
+        `/users/${safeSegment(mailbox, 'mailbox')}/messages?$filter=${q}&$select=id,receivedDateTime&$orderby=receivedDateTime%20desc&$top=1`,
+        { method: 'GET' },
+      )
+      const j = await r.json() as { value?: Array<{ id?: string }> }
+      const firstId = j?.value?.[0]?.id
+      if (typeof firstId === 'string' && firstId.trim()) sourceMessageId = firstId.trim()
+    } catch { /* fall through to internetMessageId or fresh send */ }
+  }
+  if (!sourceMessageId && threadInternetId) {
+    try {
+      const q = encodeURIComponent(`internetMessageId eq '${odataQuote(threadInternetId)}'`)
+      const r = await graphRequest(
+        `/users/${safeSegment(mailbox, 'mailbox')}/messages?$filter=${q}&$select=id&$top=1`,
+        { method: 'GET' },
+      )
+      const j = await r.json() as { value?: Array<{ id?: string }> }
+      const firstId = j?.value?.[0]?.id
+      if (typeof firstId === 'string' && firstId.trim()) sourceMessageId = firstId.trim()
+    } catch { /* fall through to fresh send */ }
+  }
+
+  if (!sourceMessageId) {
+    const message = messageContent({ ...body, to, cc, subject, htmlBody }, mailbox)
+    const ids = await sendCapturingThreadIds(mailbox, message, attachments)
+    return { ...ids, threaded: false }
+  }
+
+  const draftRes = await graphRequest(
+    `/users/${safeSegment(mailbox, 'mailbox')}/messages/${safeSegment(sourceMessageId, 'source_message_id')}/createReply`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({}),
+    },
+    { mutating: true },
+  )
+  const draft = await draftRes.json() as Record<string, unknown>
+  const draftId = typeof draft?.id === 'string' && draft.id.trim() ? draft.id.trim() : ''
+  if (!draftId) {
+    const message = messageContent({ ...body, to, cc, subject, htmlBody }, mailbox)
+    const ids = await sendCapturingThreadIds(mailbox, message, attachments)
+    return { ...ids, threaded: false }
+  }
+
+  const quotedHtml = messageBodyHtml(draft)
+  const combinedHtml = quotedHtml ? `${signedHtml}<br/><hr style="border:0;border-top:1px solid #d7dbe2;margin:16px 0;"/>${quotedHtml}` : signedHtml
+  const patchBody: Record<string, unknown> = {
+    subject,
+    toRecipients: to.map((email) => ({ emailAddress: { address: email } })),
+    ccRecipients: cc.map((email) => ({ emailAddress: { address: email } })),
+    body: { contentType: 'HTML', content: combinedHtml },
+  }
+  try {
+    await graphRequest(
+      `/users/${safeSegment(mailbox, 'mailbox')}/messages/${safeSegment(draftId, 'draft_id')}`,
+      {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patchBody),
+      },
+      { mutating: true },
+    )
+    const withLogo = withSignatureLogo(combinedHtml, attachments)
+    await addDraftAttachments(mailbox, draftId, withLogo)
+  } catch (error) {
+    await graphRequest(
+      `/users/${safeSegment(mailbox, 'mailbox')}/messages/${safeSegment(draftId, 'draft_id')}`,
+      { method: 'DELETE' },
+      { mutating: true },
+    ).catch(() => {})
+    throw error
+  }
+  await sendDraftById(mailbox, draftId)
+  return {
+    graph_message_id: draftId,
+    internet_message_id: typeof draft.internetMessageId === 'string' && draft.internetMessageId ? draft.internetMessageId : null,
+    conversation_id: typeof draft.conversationId === 'string' && draft.conversationId ? draft.conversationId : (threadConvId || null),
+    threaded: true,
+  }
+}
+
 function messageContent(
   body: Record<string, unknown>,
   mailbox: string,
@@ -2508,7 +2616,7 @@ export async function handleOutlookRequest(req: Request): Promise<Response> {
         return await handleApprovedEmailRequest(body, caller)
       }
       if (
-        (body.action === 'reply' || body.action === 'draft') && !opsAuthorized
+        (body.action === 'reply' || body.action === 'draft' || body.action === 'dispatch_thread_reply') && !opsAuthorized
       ) {
         return json(
           { error: 'Operations credential required for this action' },
@@ -2526,7 +2634,8 @@ export async function handleOutlookRequest(req: Request): Promise<Response> {
       }
       if (
         body.action !== 'forward' && body.action !== 'reply' &&
-        body.action !== 'draft' && body.action !== undefined
+        body.action !== 'draft' && body.action !== 'dispatch_thread_reply' &&
+        body.action !== undefined
       ) {
         throw new OutlookInputError(
           'invalid_action',
@@ -2550,6 +2659,12 @@ export async function handleOutlookRequest(req: Request): Promise<Response> {
       }
       if (body.action === 'reply') return await handleReply(body)
       if (body.action === 'draft') return await handleDraft(body)
+      if (body.action === 'dispatch_thread_reply') {
+        const fromMailbox = route.kind === 'mailbox' ? route.mailbox : DEFAULT_MAILBOX
+        const prepared = await prepareAttachments(body.attachments)
+        const result = await sendDispatchThreadReply(fromMailbox, body, prepared)
+        return json({ success: true, sent: true, from: fromMailbox, ...result })
+      }
 
       const from = route.kind === 'mailbox' ? route.mailbox : DEFAULT_MAILBOX
       const to = splitRecipientInput(body.to, 'to', true)

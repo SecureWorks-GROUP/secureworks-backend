@@ -394,6 +394,9 @@ export function dispatchV2BuildEmail(input: {
   // while dispatch_order_quote_ref_line_v1 is on. False or left out: the body
   // is exactly what it was before.
   quoteRefLine?: boolean | null;
+  // Optional Delivery Plan block (on-site contact + drop zone / access / ATL).
+  // Left unset or empty: the email body is unchanged.
+  deliveryPlan?: { contactLine?: string | null; dropLines?: string[] } | null;
 }): DispatchV2Built {
   const pickup = input.fulfilment === "pickup";
   const dateText = input.dateMode === "asap"
@@ -402,9 +405,14 @@ export function dispatchV2BuildEmail(input: {
   const address = pickup ? "" : dispatchV2AddressText(input.job);
   // Tweak 6: a pickup leaves the client's phone out. Shaun, 13 Nov 2026: it
   // keeps "Contact: (First name)" under the Date line.
+  // On delivery orders, prefer the Delivery Plan's On-Site Contact so drivers
+  // always get the right on-site mobile (never an insurer's 1300 number).
   const contact = pickup
     ? dispatchV2PickupContactText(input.job)
-    : dispatchV2ContactText(input.job);
+    : (input.deliveryPlan?.contactLine?.trim() || dispatchV2ContactText(input.job));
+  const dropLines = !pickup && Array.isArray(input.deliveryPlan?.dropLines)
+    ? input.deliveryPlan!.dropLines.filter((l) => typeof l === "string" && l.trim().length > 0)
+    : [];
   const photos = Math.max(0, Math.floor(Number(input.photoCount) || 0));
   // A line with no words on it (an empty row) is not a line.
   const built: DispatchV2BuiltLine[] = (input.lines || []).map((line) => ({
@@ -442,6 +450,7 @@ export function dispatchV2BuildEmail(input: {
     // A pickup with no client name leaves its Contact line out (a pickup
     // never waits on a contact); a delivery always has the line.
     ...(pickup && !contact ? [] : [`Contact: ${contact}`.trimEnd()]),
+    ...dropLines,
     "",
     "Materials Needed:",
     "",

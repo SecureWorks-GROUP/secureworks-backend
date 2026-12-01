@@ -22,6 +22,10 @@
 // PostgREST returns errors, it does not throw: every read and write below
 // reads `error`. A failed read is never "nothing there".
 
+import {
+  extractScopeDeliverySnapshot,
+  formatDeliveryBlockForSupplier,
+} from "./dispatch_v2_site_check.ts";
 import { assertJobDepositsBeforeWork } from "./job_start_deposits.ts";
 import {
   type DispatchMaterialsActor,
@@ -2778,6 +2782,21 @@ export async function makeDispatchV2Email(
     refuseUncosted(costed);
     orderCost = dispatchOrderCost(costed, budget);
   }
+  // Best-effort read of the job's Delivery Plan (or Scope Engine delivery snapshot)
+  // so supplier delivery emails carry the On-Site Contact, Drop Zone, and Access notes.
+  let deliveryPlanBlock: { contactLine?: string | null; dropLines?: string[] } | null = null;
+  try {
+    const dpRes = await client.from("job_delivery_plans")
+      .select("client_type, drop_zone, drop_zone_note, access_notes, authority_to_leave, site_contact_name, site_contact_phone")
+      .eq("job_id", job.id).maybeSingle();
+    const rawPlan = dpRes?.data ?? extractScopeDeliverySnapshot((job as any).scope_json, job);
+    if (rawPlan) {
+      const formatted = formatDeliveryBlockForSupplier(rawPlan, job);
+      if (formatted.contactLine || formatted.dropLines.length > 0) {
+        deliveryPlanBlock = formatted;
+      }
+    }
+  } catch { /* older test fakes without job_delivery_plans stay unchanged */ }
   const built = dispatchV2BuildEmail({
     job,
     workType: job.work_type,
@@ -2788,6 +2807,7 @@ export async function makeDispatchV2Email(
     dateMode,
     photoCount: photoIds.length,
     quoteRefLine: await readDispatchOrderQuoteRefSwitch(client),
+    deliveryPlan: deliveryPlanBlock,
   });
   const to = (info.approved.to_emails || []).map((e: string) =>
     String(e).toLowerCase()

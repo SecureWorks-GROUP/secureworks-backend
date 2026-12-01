@@ -41,6 +41,7 @@ function formatLineDescription(line: Record<string, unknown>, allowPrices: boole
 
 export interface TradeDispatchOrder {
   id: string;
+  box_id: string | null;
   po_number: string;
   supplier_name: string;
   status: string;
@@ -48,6 +49,10 @@ export interface TradeDispatchOrder {
   delivery_date: string | null;
   confirmed_delivery_date: string | null;
   material_stage: string | null;
+  on_site_confirmed_at: string | null;
+  on_site_source: string | null;
+  on_site_issue_flag: boolean;
+  on_site_issue_note: string | null;
   source: "dispatch_v2";
   line_items: Array<{
     description: string;
@@ -97,13 +102,18 @@ export function projectDispatchOrdersForTrade(
 
     out.push({
       id: `dispatch:${String(email.id)}`,
+      box_id: box && box.id ? String(box.id) : null,
       po_number: "Dispatch order",
       supplier_name: sanitizeTradeText(email.supplier_name || box?.supplier_name || "Supplier", true) || "Supplier",
-      status: tradeStatusFromStage(stage, Boolean(confirmedDate)),
+      status: box && box.on_site_confirmed_at ? "delivered" : tradeStatusFromStage(stage, Boolean(confirmedDate)),
       fulfilment,
       delivery_date: deliveryDate,
       confirmed_delivery_date: confirmedDate,
       material_stage: stage,
+      on_site_confirmed_at: box && typeof box.on_site_confirmed_at === "string" ? box.on_site_confirmed_at : null,
+      on_site_source: box && typeof box.on_site_source === "string" ? box.on_site_source : null,
+      on_site_issue_flag: box?.on_site_issue_flag === true,
+      on_site_issue_note: box && typeof box.on_site_issue_note === "string" ? box.on_site_issue_note : null,
       source: "dispatch_v2",
       line_items: lineItems,
     });

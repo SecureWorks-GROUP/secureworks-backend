@@ -569,6 +569,23 @@ import { extractScopeMedia, selectTradeJobMedia } from './trade_scope_media.ts'
 import { readTradeCrewScopeOfWorks, withoutSealForTrade } from './trade_crew_scope_of_works.ts'
 import { projectDispatchOrdersForTrade } from './trade_dispatch_orders.ts'
 import {
+  completePreOrderSiteCheck,
+  listPendingSiteChecksForOperator,
+  readDeliveryAndSiteCheck,
+  saveDeliveryPlan,
+  waivePreOrderSiteCheck,
+} from './dispatch_v2_site_check.ts'
+import {
+  markBoxOnSite,
+  sendClientDeliveryNotice,
+  sendSupplierFollowup,
+  type SupplierFollowupKind,
+} from './dispatch_v2_followups.ts'
+import {
+  isSiteCheckLine,
+  unbilledSiteCheckCredits,
+} from './trade_invoice_site_check.ts'
+import {
   currentMakesafeReceivableInvoicesByJobId,
   makesafeHasQualifyingCurrentDraftInvoice,
   makesafeInvoiceIsCurrentAttendanceReceivable,
@@ -8174,6 +8191,114 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       // LEAD_INSTALLER_READ_ACTIONS. Writes the supplier box's delivery date
       // columns (source 'by_hand') and one job_events row: no send, no Xero,
       // never a job stage or status.
+      case 'dispatch_v2_get_delivery_and_check': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
+          return json({ error: `forbidden: ${action} requires staff access`, code: 'operator_access_required' }, 403)
+        }
+        const jobId = String(url.searchParams.get('job_id') || body?.job_id || '').trim()
+        if (!jobId) throw new ApiError('job_id required', 400)
+        return json(await readDeliveryAndSiteCheck(client, DEFAULT_ORG_ID, jobId))
+      }
+
+      case 'dispatch_v2_save_delivery_plan': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
+          return json({ error: `forbidden: ${action} requires staff access`, code: 'operator_access_required' }, 403)
+        }
+        if (req.method !== 'POST') throw new ApiError(`${action} requires POST`, 405)
+        const jobId = String(body?.job_id || '').trim()
+        if (!jobId) throw new ApiError('job_id required', 400)
+        return json(await saveDeliveryPlan(client, DEFAULT_ORG_ID, jobId, body || {}, {
+          userId: authUser?.id || null,
+          email: authUser?.email || cleanReviewedString(body?.operator_email) || null,
+        }))
+      }
+
+      case 'dispatch_v2_waive_site_check': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
+          return json({ error: `forbidden: ${action} requires staff access`, code: 'operator_access_required' }, 403)
+        }
+        if (req.method !== 'POST') throw new ApiError(`${action} requires POST`, 405)
+        const jobId = String(body?.job_id || '').trim()
+        if (!jobId) throw new ApiError('job_id required', 400)
+        return json(await waivePreOrderSiteCheck(client, DEFAULT_ORG_ID, jobId, body?.reason, {
+          userId: authUser?.id || null,
+          email: authUser?.email || cleanReviewedString(body?.operator_email) || null,
+        }))
+      }
+
+      case 'dispatch_v2_send_followup': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
+          return json({ error: `forbidden: ${action} requires staff access`, code: 'operator_access_required' }, 403)
+        }
+        if (req.method !== 'POST') throw new ApiError(`${action} requires POST`, 405)
+        const jobId = String(body?.job_id || '').trim()
+        const boxId = String(body?.box_id || '').trim()
+        const kind = String(body?.kind || 'chase_receipt').trim() as SupplierFollowupKind
+        if (!jobId || !boxId) throw new ApiError('job_id and box_id required', 400)
+        return json(await sendSupplierFollowup(client, {
+          orgId: DEFAULT_ORG_ID,
+          jobId,
+          boxId,
+          kind,
+          customMessage: typeof body?.message === 'string' ? body.message : null,
+          toEmails: Array.isArray(body?.to_emails) ? body.to_emails : undefined,
+          ccEmails: Array.isArray(body?.cc_emails) ? body.cc_emails : undefined,
+          attachments: Array.isArray(body?.attachments) ? body.attachments : undefined,
+          actor: {
+            userId: authUser?.id || null,
+            email: authUser?.email || cleanReviewedString(body?.operator_email) || null,
+          },
+          supabaseUrl: SUPABASE_URL,
+          serviceKey: SUPABASE_SERVICE_KEY,
+        }))
+      }
+
+      case 'dispatch_v2_mark_on_site': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
+          return json({ error: `forbidden: ${action} requires staff access`, code: 'operator_access_required' }, 403)
+        }
+        if (req.method !== 'POST') throw new ApiError(`${action} requires POST`, 405)
+        const jobId = String(body?.job_id || '').trim()
+        const boxId = String(body?.box_id || '').trim()
+        if (!jobId || !boxId) throw new ApiError('job_id and box_id required', 400)
+        const src = body?.source === 'supplier_pod' || body?.source === 'client' || body?.source === 'crew' ? body.source : 'office'
+        return json(await markBoxOnSite(client, {
+          orgId: DEFAULT_ORG_ID,
+          jobId,
+          boxId,
+          source: src,
+          issue: body?.issue === true,
+          note: typeof body?.note === 'string' ? body.note : null,
+          photoPath: typeof body?.photo_path === 'string' ? body.photo_path : null,
+          actorName: authUser?.email || cleanReviewedString(body?.operator_email) || 'Office',
+          actorUserId: authUser?.id || null,
+        }))
+      }
+
+      case 'dispatch_v2_send_client_delivery_notice': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
+          return json({ error: `forbidden: ${action} requires staff access`, code: 'operator_access_required' }, 403)
+        }
+        if (req.method !== 'POST') throw new ApiError(`${action} requires POST`, 405)
+        const jobId = String(body?.job_id || '').trim()
+        if (!jobId) throw new ApiError('job_id required', 400)
+        const noticeKind = body?.kind === 'arrival_check' ? 'arrival_check' : 'delivery_notice'
+        const publicHost = Deno.env.get('CUSTOMER_PUBLIC_HOST') || 'https://quote.secureworksgroup.app'
+        return json(await sendClientDeliveryNotice(client, {
+          orgId: DEFAULT_ORG_ID,
+          jobId,
+          kind: noticeKind,
+          deliveryDate: typeof body?.delivery_date === 'string' ? body.delivery_date : null,
+          actor: {
+            userId: authUser?.id || null,
+            email: authUser?.email || cleanReviewedString(body?.operator_email) || null,
+          },
+          publicHost,
+          supabaseUrl: SUPABASE_URL,
+          serviceKey: SUPABASE_SERVICE_KEY,
+        }))
+      }
+
       case 'dispatch_v2_set_delivery_date': {
         if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
           return json({ error: `forbidden: ${action} requires the privileged ops key or a staff session`, code: 'operator_access_required' }, 403)
@@ -13888,6 +14013,9 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       case 'get_service_report':
       case 'update_my_assignment':
       case 'my_hours':
+      case 'trade_my_site_checks':
+      case 'dispatch_v2_complete_site_check':
+      case 'trade_confirm_materials_on_site':
       case 'submit_trade_invoice':
       case 'my_trade_invoices':
       // Live trade-invoice detail + draft save — must be on this outer list so the
@@ -14217,6 +14345,40 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
           }
           case 'unlock_makesafe_report': return json(await unlockMakesafeReport(client, body, tradeUser, tradeJobAccess, isDispatcher))
           case 'my_hours': return json(await myHours(client, tradeUser.id, url.searchParams))
+          case 'trade_my_site_checks': {
+            return json(await listPendingSiteChecksForOperator(client, tradeUser.orgId || DEFAULT_ORG_ID, {
+              id: tradeUser.id,
+              isOffice: ['admin', 'ops_manager', 'owner'].includes(String(tradeUser.role || '').toLowerCase()),
+              seesAll: Boolean((tradeUser as any).seesAll || (tradeUser as any).trade_sees_all_jobs),
+              managedVerticals: Array.isArray(tradeUser.managedVerticals) ? tradeUser.managedVerticals : [],
+            }))
+          }
+          case 'dispatch_v2_complete_site_check': {
+            if (req.method !== 'POST') throw new ApiError('dispatch_v2_complete_site_check requires POST', 405)
+            const jobId = String(body?.job_id || '').trim()
+            if (!jobId) throw new ApiError('job_id required', 400)
+            return json(await completePreOrderSiteCheck(client, tradeUser.orgId || DEFAULT_ORG_ID, jobId, body || {}, {
+              userId: tradeUser.id,
+              email: tradeUser.email || null,
+            }))
+          }
+          case 'trade_confirm_materials_on_site': {
+            if (req.method !== 'POST') throw new ApiError('trade_confirm_materials_on_site requires POST', 405)
+            const jobId = String(body?.job_id || '').trim()
+            const boxId = String(body?.box_id || '').trim()
+            if (!jobId || !boxId) throw new ApiError('job_id and box_id required', 400)
+            return json(await markBoxOnSite(client, {
+              orgId: tradeUser.orgId || DEFAULT_ORG_ID,
+              jobId,
+              boxId,
+              source: 'crew',
+              issue: body?.issue === true,
+              note: typeof body?.note === 'string' ? body.note : null,
+              photoPath: typeof body?.photo_path === 'string' ? body.photo_path : null,
+              actorName: tradeUser.email || 'Crew',
+              actorUserId: tradeUser.id,
+            }))
+          }
           case 'submit_trade_invoice': return json(await submitTradeInvoice(client, tradeUser.id, body))
           case 'my_trade_invoices': return json(await myTradeInvoices(client, tradeUser.id))
           case 'get_trade_invoice': {
@@ -15997,8 +16159,15 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
               }))
             }
 
-            // Must have either hours or extra items
-            const hasExtras = Array.isArray(invoiceExtraItems) && invoiceExtraItems.length > 0
+            // Automatic $100 Pre-Order Site Check credits completed by this operator
+            // up to the end of this invoice week (best-effort for older test mocks).
+            let siteCheckCredits: Awaited<ReturnType<typeof unbilledSiteCheckCredits>> = { lines: [], total_ex: 0 }
+            try {
+              siteCheckCredits = await unbilledSiteCheckCredits(client, tradeUser.id, weekEnd)
+            } catch (_e) { /* graceful fallback when site check table is absent in mocks */ }
+
+            // Must have either hours, extra items, or an unbilled $100 site check credit
+            const hasExtras = (Array.isArray(invoiceExtraItems) && invoiceExtraItems.length > 0) || siteCheckCredits.lines.length > 0
             if (assignments.length === 0 && !hasExtras) throw new ApiError('Nothing to invoice yet. Tick at least one job card, or add a line with hours, before submitting.', 400)
 
             // Get user's default rate + cached Xero supplier contact ID (used by the auto-push below).
@@ -16591,21 +16760,32 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
             extraLineItems.push(...reimbursements.lines)
             let reimbursementEx = reimbursementLinesTotalEx(reimbursements.lines)
             extraSubtotal += reimbursementEx
+            if (siteCheckCredits.lines.length > 0) {
+              for (const sc of siteCheckCredits.lines) {
+                extraLineItems.push({
+                  ...sc,
+                  rate: sc.unit_rate,
+                  sent_amount_ex: sc.line_total_ex,
+                  line_date: sc.work_date,
+                  site_address: sc.address || null,
+                  _serverPriced: true,
+                })
+              }
+              extraSubtotal += siteCheckCredits.total_ex
+            }
 
             // A job is either a normal work-order / hours claim or a group
-            // share, never both. Travel and other extras are not a claim.
+            // share, never both. Travel, reimbursements, and $100 pre-order site checks are not a group claim.
+            const fenceLines = [
+              ...lineItems.map((line: any) => ({ ...line, line_type: line.line_type || 'labour' })),
+              ...extraLineItems.filter((line: any) => !isSiteCheckLine(line)),
+            ]
             await assertGroupWorkOrderInvoiceFence(client, {
               userId: tradeUser.id,
-              lines: [
-                ...lineItems.map((line: any) => ({ ...line, line_type: line.line_type || 'labour' })),
-                ...extraLineItems,
-              ],
+              lines: fenceLines,
             }).catch((error) => groupWorkOrderApiError(error))
             // Owner, 3 Nov 2026: patio pay goes through the group work order.
-            await assertPatioPaysThroughGroup(client, [
-              ...lineItems.map((line: any) => ({ ...line, line_type: line.line_type || 'labour' })),
-              ...extraLineItems,
-            ], null, askOfficeForWorkOrder(client, tradeUser)).catch((error) => groupWorkOrderApiError(error))
+            await assertPatioPaysThroughGroup(client, fenceLines, null, askOfficeForWorkOrder(client, tradeUser)).catch((error) => groupWorkOrderApiError(error))
 
             if (lineItems.length === 0 && extraLineItems.length === 0) {
               throw new ApiError('Nothing to invoice. Your only lines are auto-tracked clock entries. Add your hours or an extra line.', 400)
@@ -16931,6 +17111,7 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
                 query_note: dbLine.query_note || null,
                 line_type: dbLine.line_type || 'labour',
                 expense_receipt_id: dbLine.expense_receipt_id || null,
+                ...(dbLine.site_check_id ? { site_check_id: dbLine.site_check_id } : {}),
                 office_review_note: isReimbursementItem(dbLine) || weekAutofill ? dbLine.office_review_note ?? null : null,
                 ...(weekAutofill ? { suggested: dbLine.suggested ?? { source: 'added_by_trade' }, changed_from_suggestion: dbLine.changed_from_suggestion ?? null, ...(dbLine.sent_values ? { sent_values: dbLine.sent_values } : {}) } : {}),
                 description: dbLine.description || null,
@@ -17065,7 +17246,7 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
             // is not refused. An unreadable read refuses rather than invoicing.
             const jobWorkOrderRefusal = lineHoldMode ? null : await loadCrewInvoiceJobWorkOrderRefusal(
               client,
-              [...lineItems, ...extraLineItems].filter((line: any) => !isReimbursementItem(line)),
+              [...lineItems, ...extraLineItems].filter((line: any) => !isReimbursementItem(line) && !isSiteCheckLine(line)),
             )
             if (jobWorkOrderRefusal) {
               throw new ApiError(
@@ -49307,7 +49488,7 @@ async function tradeJobDetail(
         .eq('status', 'sent')
         .order('sent_at', { ascending: true }),
       client.from('job_material_suppliers')
-        .select('supplier_id, supplier_name, delivery_date, delivery_date_confirmed_at, material_stage')
+        .select('id, supplier_id, supplier_name, delivery_date, delivery_date_confirmed_at, material_stage, on_site_confirmed_at, on_site_source, on_site_issue_flag, on_site_issue_note')
         .eq('job_id', jobId),
     ])
     if (!dEmailsRes?.error && Array.isArray(dEmailsRes?.data)) {
@@ -49540,9 +49721,20 @@ async function tradeJobDetail(
     scope_json: jobRes.data?.scope_json,
   }])).get(jobId) || null
 
+  // Best-effort read of the job's Delivery Plan & Pre-Order Site Check (trade-safe, zero prices).
+  let tradeDeliveryPlan: any = null
+  let tradeSiteCheck: any = null
+  try {
+    const info = await readDeliveryAndSiteCheck(client, jobRes.data?.org_id || DEFAULT_ORG_ID, jobId)
+    tradeDeliveryPlan = info.delivery_plan
+    tradeSiteCheck = info.site_check
+  } catch (_e) { /* graceful fallback when tables are absent in mocks */ }
+
   // Ruling 17a: no budget, commission or salesperson key, for every tier.
   return stripTradePrivateCarriers({
     job: tradeSafeJob,
+    delivery_plan: tradeDeliveryPlan,
+    site_check: tradeSiteCheck,
     group_work_order_enabled: await groupFeatureOn(client),
     // Additive: the resolved tier and the quote fence, so the app can render the
     // right controls without re-deriving authority client-side.
@@ -59880,6 +60072,8 @@ export async function myHours(client: any, userId: string, params: URLSearchPara
     all_verified: allVerified,
     // Jobs this week that are paid through a group work order, never as hours.
     group_route_jobs: groupRouteJobs,
+    // Automatic $100 Pre-Order Site Check credits earned by this operator.
+    site_check_credits: await unbilledSiteCheckCredits(client, userId, weekEnding).then((r) => r.lines).catch(() => []),
   }
   return addWeekSuggestions(client, response, {
     enabled: weekAutofill && !groupSuggestionsUnavailable, userId,

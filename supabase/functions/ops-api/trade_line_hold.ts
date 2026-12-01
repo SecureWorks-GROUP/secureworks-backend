@@ -298,6 +298,14 @@ export function classifyLines(
       } else hold(line, "reimbursement");
       continue;
     }
+    if (key(line.line_type) === "pre_order_site_check") {
+      if (line.rate_source === "server_resolved" && (line as any).site_check_id) {
+        backed.push(line);
+      } else {
+        hold(line, "no_work_order");
+      }
+      continue;
+    }
     if (!jobId) {
       hold(
         line,

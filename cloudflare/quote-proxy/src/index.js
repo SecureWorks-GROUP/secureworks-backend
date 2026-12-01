@@ -19,12 +19,13 @@
 // and cookies, Authorization, apikey and x-api-key are never forwarded.
 // The backend's side of this map: supabase/functions/_shared/customer_public_host.ts.
 
-export const CUSTOMER_QUOTE_ROUTES = ['view', 'accept', 'decline', 'payment-confirmed', 'upload-plans', 'model']
+export const CUSTOMER_QUOTE_ROUTES = ['view', 'accept', 'decline', 'payment-confirmed', 'upload-plans', 'model', 'delivery-confirm']
 export const CUSTOMER_FILE_BUCKETS = ['job-pdfs', 'quote-views']
 
 export const DEFAULTS = {
   SUPABASE_ORIGIN: 'https://kevgrhcjxspbxgovpmfl.supabase.co',
   VIEWER_URL: 'https://secureworks-website.pages.dev/quote',
+  DELIVERY_CONFIRM_URL: 'https://secureworks-ux.pages.dev/delivery-confirm.html',
   PATIO_3D_BASE: 'https://marninms98-dotcom.github.io/patio/scope-engine/',
   FENCE_3D_BASE: 'https://marninms98-dotcom.github.io/patio/scope-engine/',
   THREE_D_FILES: 'quote-3d.html',
@@ -56,6 +57,7 @@ function config(env) {
   return {
     supabaseOrigin: new URL(pick('SUPABASE_ORIGIN')).origin,
     viewerUrl: new URL(pick('VIEWER_URL')).href,
+    deliveryConfirmUrl: new URL(pick('DELIVERY_CONFIRM_URL')).href,
     threeD: { patio: new URL(pick('PATIO_3D_BASE')).href, fence: new URL(pick('FENCE_3D_BASE')).href },
     threeDFiles: files,
   }
@@ -102,6 +104,12 @@ export function upstreamFor(requestUrl, env) {
     try { s = new URL(src) } catch (_e) { return { kind: 'bad-link' } }
     if (s.origin !== u.origin || !upstreamFor(s.href, env) || !s.pathname.startsWith('/files/')) return { kind: 'bad-link' }
     return { kind: 'page', upstream: c.viewerUrl, methods: READ_METHODS }
+  }
+
+  if (path === '/d/confirm') {
+    const token = u.searchParams.get('token')
+    if (!token) return { kind: 'bad-link' }
+    return { kind: 'page', upstream: c.deliveryConfirmUrl, methods: READ_METHODS }
   }
 
   const three = path.match(/^\/3d\/(patio|fence)\/([^/]+)$/)
