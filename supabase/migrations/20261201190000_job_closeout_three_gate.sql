@@ -6,7 +6,7 @@
 
 CREATE TABLE IF NOT EXISTS public.job_closeouts (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
-  org_id uuid NOT NULL REFERENCES public.organizations(id) ON DELETE CASCADE,
+  org_id uuid NOT NULL,
   job_id uuid NOT NULL UNIQUE REFERENCES public.jobs(id) ON DELETE CASCADE,
 
   -- Gate 1: Crew Done
