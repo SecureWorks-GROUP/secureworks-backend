@@ -363,7 +363,10 @@ Returns everything the app needs to open a job:
            "repair_stage": "scoping", "client_name": "...", "client_phone": "...",
            "client_email": "...", "site_address": "...", "site_suburb": "...",
            "builder_name": "...", "builder_work_order": "...", "builder_purchase_order": "...",
-           "category": null },
+           "category": null,
+           "notes": "Builder intake work order brief...",
+           "builder_work_order_value_ex_gst": 4200,
+           "builder_work_order_value_note": "Builder's work order value, not our quote." },
   "scope": { "chain_id": "...", "versions": [ /* version objects, oldest first */ ] },
   "variations": [
     { "chain_id": "...", "variation_id": "uuid or null until issued",
@@ -371,7 +374,8 @@ Returns everything the app needs to open a job:
       "versions": [ /* version objects */ ] }
   ],
   "photos": [ { "id": "...", "url": "https://...", "caption": "...", "taken_at": null, "created_at": "..." } ],
-  "documents": [ { "id": "...", "quote_number": "SWR-26123-Q2", "url": "https://...", "version_id": "...", "created_at": "..." } ]
+  "documents": [ { "id": "...", "quote_number": "SWR-26123-Q2", "url": "https://...", "version_id": "...", "created_at": "..." } ],
+  "work_order_documents": [ { "id": "...", "file_name": "MLB-27093-WO.pdf", "url": "https://...", "created_at": "..." } ]
 }
 ```
 
@@ -381,6 +385,14 @@ Returns everything the app needs to open a job:
   numbers. A private job's reply has no `settings` key.
 - `can_edit_settings` is sent with `settings` and is `false` for everyone until
   a settings write action exists. A private job's reply has no such key.
+- `job.notes`, `job.builder_work_order_value_ex_gst`,
+  `job.builder_work_order_value_note`, and top-level `work_order_documents` are
+  present on insurance repair-family jobs only so the scoper can compare the
+  builder's intake brief and attached non-superseded work order PDFs
+  (`job_documents` where `type = 'work_order'` and `superseded_at IS NULL`)
+  against site conditions. `job.notes` is trimmed to at most 8000 characters (or
+  `null`). A private job's reply omits all four fields and runs no work-order
+  document read.
 - `documents` is the client quote PDFs only. A scope of works PDF filed at issue
   (5.6) is on the job as a document but is not listed in this reply: no app page
   reads such a list (the app's code was read on 13 Oct 2026), so none is sent
