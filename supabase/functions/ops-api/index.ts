@@ -582,6 +582,14 @@ import {
   sendSupplierFollowup,
   type SupplierFollowupKind,
 } from './dispatch_v2_followups.ts'
+import { reconcileUnmatchedSupplierEmails } from './dispatch_v2_reconcile.ts'
+import {
+  getJobCloseout,
+  listPendingOperatorQa,
+  markCrewDoneAndStartCloseout,
+  sendClientCloseoutCheck,
+  submitOperatorQaDecision,
+} from './job_closeout_gates.ts'
 import {
   isSiteCheckLine,
   unbilledSiteCheckCredits,
@@ -8301,6 +8309,87 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
         }))
       }
 
+      case 'dispatch_v2_replies_reconcile': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
+          return json({ error: `forbidden: ${action} requires staff access`, code: 'operator_access_required' }, 403)
+        }
+        const days = Number(url.searchParams.get('days') || body?.days || 14)
+        const limit = Number(url.searchParams.get('limit') || body?.limit || 150)
+        const dryRun = url.searchParams.get('dry_run') === 'true' || body?.dry_run === true
+        return json(await reconcileUnmatchedSupplierEmails(
+          client,
+          DEFAULT_ORG_ID,
+          authUser?.email || cleanReviewedString(body?.operator_email) || 'system:reconcile',
+          { days, limit, dryRun },
+        ))
+      }
+
+      case 'job_closeout_get': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
+          return json({ error: `forbidden: ${action} requires staff access`, code: 'operator_access_required' }, 403)
+        }
+        const jobId = String(url.searchParams.get('job_id') || body?.job_id || '').trim()
+        if (!jobId) throw new ApiError('job_id required', 400)
+        return json(await getJobCloseout(client, DEFAULT_ORG_ID, jobId))
+      }
+
+      case 'job_closeout_mark_crew_done': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
+          return json({ error: `forbidden: ${action} requires staff access`, code: 'operator_access_required' }, 403)
+        }
+        if (req.method !== 'POST') throw new ApiError(`${action} requires POST`, 405)
+        const jobId = String(body?.job_id || '').trim()
+        if (!jobId) throw new ApiError('job_id required', 400)
+        return json(await markCrewDoneAndStartCloseout(client, DEFAULT_ORG_ID, jobId, {
+          userId: authUser?.id || null,
+          email: authUser?.email || cleanReviewedString(body?.operator_email) || null,
+        }, {
+          notes: typeof body?.notes === 'string' ? body.notes : null,
+          photoCount: Number(body?.photo_count) || 0,
+          autoSendClient: body?.auto_send_client !== false,
+        }))
+      }
+
+      case 'job_closeout_send_client_check': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
+          return json({ error: `forbidden: ${action} requires staff access`, code: 'operator_access_required' }, 403)
+        }
+        if (req.method !== 'POST') throw new ApiError(`${action} requires POST`, 405)
+        const jobId = String(body?.job_id || '').trim()
+        if (!jobId) throw new ApiError('job_id required', 400)
+        return json(await sendClientCloseoutCheck(client, DEFAULT_ORG_ID, jobId, {
+          userId: authUser?.id || null,
+          email: authUser?.email || cleanReviewedString(body?.operator_email) || null,
+        }))
+      }
+
+      case 'job_closeout_pending_qa': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
+          return json({ error: `forbidden: ${action} requires staff access`, code: 'operator_access_required' }, 403)
+        }
+        return json(await listPendingOperatorQa(client, DEFAULT_ORG_ID, {
+          role: 'ops_manager',
+          managed_verticals: [],
+        }))
+      }
+
+      case 'job_closeout_operator_qa': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
+          return json({ error: `forbidden: ${action} requires staff access`, code: 'operator_access_required' }, 403)
+        }
+        if (req.method !== 'POST') throw new ApiError(`${action} requires POST`, 405)
+        const jobId = String(body?.job_id || '').trim()
+        if (!jobId) throw new ApiError('job_id required', 400)
+        const decision = body?.decision === 'rectification_needed' ? 'rectification_needed' : 'approved'
+        return json(await submitOperatorQaDecision(client, DEFAULT_ORG_ID, jobId, {
+          userId: authUser?.id || null,
+          email: authUser?.email || cleanReviewedString(body?.operator_email) || null,
+        }, {
+          decision,
+          note: typeof body?.note === 'string' ? body.note : null,
+        }))
+      }
+
       case 'dispatch_v2_set_delivery_date': {
         if (!_opsApiCallerIsStaffOperator(authMode, authUser)) {
           return json({ error: `forbidden: ${action} requires the privileged ops key or a staff session`, code: 'operator_access_required' }, 403)
@@ -14021,6 +14110,11 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       case 'trade_my_site_checks':
       case 'dispatch_v2_complete_site_check':
       case 'trade_confirm_materials_on_site':
+      case 'job_closeout_get':
+      case 'job_closeout_mark_crew_done':
+      case 'job_closeout_send_client_check':
+      case 'job_closeout_pending_qa':
+      case 'job_closeout_operator_qa':
       case 'submit_trade_invoice':
       case 'my_trade_invoices':
       // Live trade-invoice detail + draft save — must be on this outer list so the
@@ -14382,6 +14476,55 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
               photoPath: typeof body?.photo_path === 'string' ? body.photo_path : null,
               actorName: tradeUser.email || 'Crew',
               actorUserId: tradeUser.id,
+            }))
+          }
+          case 'job_closeout_get': {
+            const jobId = String(url.searchParams.get('job_id') || body?.job_id || '').trim()
+            if (!jobId) throw new ApiError('job_id required', 400)
+            return json(await getJobCloseout(client, tradeUser.orgId || DEFAULT_ORG_ID, jobId))
+          }
+          case 'job_closeout_mark_crew_done': {
+            if (req.method !== 'POST') throw new ApiError('job_closeout_mark_crew_done requires POST', 405)
+            const jobId = String(body?.job_id || '').trim()
+            if (!jobId) throw new ApiError('job_id required', 400)
+            return json(await markCrewDoneAndStartCloseout(client, tradeUser.orgId || DEFAULT_ORG_ID, jobId, {
+              userId: tradeUser.id,
+              name: (tradeUser as any).name || tradeUser.email || null,
+              email: tradeUser.email || null,
+            }, {
+              notes: typeof body?.notes === 'string' ? body.notes : null,
+              photoCount: Number(body?.photo_count) || 0,
+              autoSendClient: body?.auto_send_client !== false,
+            }))
+          }
+          case 'job_closeout_send_client_check': {
+            if (req.method !== 'POST') throw new ApiError('job_closeout_send_client_check requires POST', 405)
+            const jobId = String(body?.job_id || '').trim()
+            if (!jobId) throw new ApiError('job_id required', 400)
+            return json(await sendClientCloseoutCheck(client, tradeUser.orgId || DEFAULT_ORG_ID, jobId, {
+              userId: tradeUser.id,
+              name: (tradeUser as any).name || tradeUser.email || null,
+              email: tradeUser.email || null,
+            }))
+          }
+          case 'job_closeout_pending_qa': {
+            return json(await listPendingOperatorQa(client, tradeUser.orgId || DEFAULT_ORG_ID, {
+              role: tradeUser.role || null,
+              managed_verticals: Array.isArray(tradeUser.managedVerticals) ? tradeUser.managedVerticals : [],
+            }))
+          }
+          case 'job_closeout_operator_qa': {
+            if (req.method !== 'POST') throw new ApiError('job_closeout_operator_qa requires POST', 405)
+            const jobId = String(body?.job_id || '').trim()
+            if (!jobId) throw new ApiError('job_id required', 400)
+            const decision = body?.decision === 'rectification_needed' ? 'rectification_needed' : 'approved'
+            return json(await submitOperatorQaDecision(client, tradeUser.orgId || DEFAULT_ORG_ID, jobId, {
+              userId: tradeUser.id,
+              name: (tradeUser as any).name || tradeUser.email || null,
+              email: tradeUser.email || null,
+            }, {
+              decision,
+              note: typeof body?.note === 'string' ? body.note : null,
             }))
           }
           case 'submit_trade_invoice': return json(await submitTradeInvoice(client, tradeUser.id, body))
@@ -18512,19 +18655,25 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
               return modes.jobs[0]?.invoice_mode
             })
 
-            // Auto-advance make-safe job status when trade clocks on
+            // Auto-advance job status (scheduled -> in_progress) when crew clocks on
+            // (and on start_travel for make-safes) so Dispatch & ops never drift stale.
             if (event === 'clock_on' || event === 'start_travel') {
               try {
                 const { data: clockJob } = await client.from('jobs')
                   .select('id, type, status').eq('id', assignment.job_id).maybeSingle()
-                if (clockJob?.type === 'makesafe' && clockJob.status === 'scheduled') {
-                  await client.from('jobs').update({ status: 'in_progress' }).eq('id', clockJob.id)
+                const jType = String(clockJob?.type || '').toLowerCase()
+                const shouldAdvance = clockJob?.status === 'scheduled' && (
+                  jType === 'makesafe' ||
+                  (event === 'clock_on' && ['fencing', 'patio', 'decking', 'repair'].includes(jType))
+                )
+                if (shouldAdvance) {
+                  await client.from('jobs').update({ status: 'in_progress', updated_at: now }).eq('id', clockJob.id)
                   await client.from('job_events').insert({
                     job_id: clockJob.id, event_type: 'status_changed',
                     detail_json: { from: 'scheduled', to: 'in_progress', trigger: 'trade_clock_on' },
                   })
                 }
-              } catch (e) { console.log('[clock_event] makesafe auto-advance error:', e) }
+              } catch (e) { console.log('[clock_event] job auto-advance error:', e) }
             }
 
             // Persist the source action time separately from receipt time.

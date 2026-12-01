@@ -657,6 +657,7 @@ export async function scanDispatchV2Replies(
       approved,
       contacts,
       row.sender_kind,
+      row.subject,
     );
     if (!sender.is_supplier) {
       counts.not_supplier++;

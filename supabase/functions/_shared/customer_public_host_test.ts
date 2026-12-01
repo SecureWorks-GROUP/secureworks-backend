@@ -103,6 +103,6 @@ Deno.test("set: addresses outside the map are left alone (they still work), the 
 })
 
 Deno.test("route and bucket lists are the customer ones only", () => {
-  assertEquals([...CUSTOMER_QUOTE_ROUTES], ["view", "accept", "decline", "payment-confirmed", "upload-plans", "model", "delivery-confirm"])
+  assertEquals([...CUSTOMER_QUOTE_ROUTES], ["view", "accept", "decline", "payment-confirmed", "upload-plans", "model", "delivery-confirm", "job-closeout"])
   assertEquals([...CUSTOMER_FILE_BUCKETS], ["job-pdfs", "quote-views"])
 })
