@@ -48,6 +48,11 @@
 // (20261113120000). Missing or unreadable is off. A POST with dry_run not false (any
 // call by hand) reads everything, writes nothing and sends nothing, and answers what
 // it would send. Each live run writes one job_schedule_reminder_runs row.
+// The weekly text has its own switch beside it, job_closeout_settings
+// .schedule_reminder_weekly_mode, 'off' or 'live', shipped off (20261201120000):
+// while it is not live a weekly-due job is not texted (weekly_text_paused) and the
+// day-before text goes as before. Missing or unreadable is off. The master switch
+// above still decides whether anything sends.
 
 import { autoStartLane, isWorkBooking, perthToday } from "./job_auto_start.ts";
 import {
@@ -317,6 +322,8 @@ export interface JobDayEvents {
 export interface ScheduleReminderDeps {
   now: () => Date;
   readMode: () => Promise<ScheduleReminderMode>;
+  /** The weekly text's own switch; anything but live is off. */
+  readWeeklyMode: () => Promise<ScheduleReminderMode>;
   loadCandidates: () => Promise<ReminderCandidate[] | null>;
   /** Today's booking and reschedule-text events on the job; null when unreadable. */
   readJobDayEvents: (
@@ -401,6 +408,7 @@ export async function jobScheduleReminderSweep(
     }
     return { ok: false, ran: false, reason: "candidates_unreadable", today };
   }
+  const weeklyMode = await deps.readWeeklyMode();
 
   const results: JobResult[] = [];
   for (const c of candidates) {
@@ -409,7 +417,10 @@ export async function jobScheduleReminderSweep(
       job_number: c.job.job_number ?? null,
     };
     try {
-      results.push({ ...base, ...(await remindOne(deps, c, today, dryRun)) });
+      results.push({
+        ...base,
+        ...(await remindOne(deps, c, today, dryRun, weeklyMode)),
+      });
     } catch (e) {
       results.push({
         ...base,
@@ -434,6 +445,7 @@ export async function jobScheduleReminderSweep(
     ran: true,
     dry_run: dryRun,
     mode,
+    weekly_mode: weeklyMode,
     today,
     checked: candidates.length,
     sent_count: sentCount,
@@ -468,6 +480,7 @@ async function remindOne(
   c: ReminderCandidate,
   today: string,
   dryRun: boolean,
+  weeklyMode: ScheduleReminderMode,
 ): Promise<Omit<JobResult, "job_id" | "job_number">> {
   const type = text(c.job.type).toLowerCase();
   const lane = autoStartLane(c.job, c.details);
@@ -480,6 +493,12 @@ async function remindOne(
   if (!workDay) return { action: "no_work_booking" };
   const kind = reminderKindForToday(today, workDay);
   if (!kind) return { action: "not_due", detail: { first_work_day: workDay } };
+  if (kind === "weekly" && weeklyMode !== "live") {
+    return {
+      action: "weekly_text_paused",
+      detail: { first_work_day: workDay },
+    };
+  }
 
   const hold = await jobHold(deps, c, today, isRepair);
   const recipients = reviewRecipients(c.job, c.parties);
@@ -612,6 +631,22 @@ export async function readScheduleReminderMode(
       .maybeSingle();
     if (error || !data) return "off";
     return text(data.schedule_reminder_mode) === "live" ? "live" : "off";
+  } catch {
+    return "off";
+  }
+}
+
+/** The weekly text's switch. Fails closed like the master switch. */
+export async function readScheduleReminderWeeklyMode(
+  client: any,
+): Promise<ScheduleReminderMode> {
+  try {
+    const { data, error } = await client.from("job_closeout_settings")
+      .select("schedule_reminder_weekly_mode")
+      .eq("id", 1)
+      .maybeSingle();
+    if (error || !data) return "off";
+    return text(data.schedule_reminder_weekly_mode) === "live" ? "live" : "off";
   } catch {
     return "off";
   }

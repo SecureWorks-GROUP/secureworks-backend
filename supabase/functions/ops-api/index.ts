@@ -1767,6 +1767,7 @@ import {
   readScheduleReminderContactShared,
   readScheduleReminderJobDayEvents,
   readScheduleReminderMode,
+  readScheduleReminderWeeklyMode,
   readScheduleReminderPriorTexts,
   recordScheduleReminderRun,
   runScheduleReminderAction,
@@ -61401,6 +61402,7 @@ function jobScheduleReminderDeps(client: any): ScheduleReminderDeps {
   return {
     now,
     readMode: () => readScheduleReminderMode(client),
+    readWeeklyMode: () => readScheduleReminderWeeklyMode(client),
     loadCandidates: () => loadScheduleReminderCandidates(client),
     readJobDayEvents: (jobId: string, dayStart: string) =>
       readScheduleReminderJobDayEvents(client, jobId, dayStart),

@@ -23,11 +23,14 @@ Scheduled:
   no cancelled rows). A job still in Scheduled has not started, so a booking
   before today is a stale one left on the calendar and is ignored.
 - `d` = calendar days from today to that day. `d = 1` sends the day-before text.
-  `d = 7, 14, 21 ...` sends the weekly text. Any other day sends nothing, and a
-  job with no work booking from today on gets nothing (`no_work_booking`).
+  `d = 7, 14, 21 ...` sends the weekly text, only while the weekly switch is
+  `live` (see "The switch"); while it is off such a job gets nothing and its
+  sweep result is `weekly_text_paused`. Any other day sends nothing, and a job
+  with no work booking from today on gets nothing (`no_work_booking`).
 
-A job starting 27 Nov is texted on 13, 20 and 26 Nov; one starting 23 Nov on
-16 and 22 Nov; one starting 18 Nov on 17 Nov.
+With the weekly text live, a job starting 27 Nov is texted on 13, 20 and 26
+Nov; one starting 23 Nov on 16 and 22 Nov; one starting 18 Nov on 17 Nov. With
+it off, each is texted only on the day before.
 
 ## When it is held
 
@@ -91,6 +94,21 @@ read it. Turn it on:
 UPDATE public.job_closeout_settings SET schedule_reminder_mode = 'live', updated_by = '<who>', updated_at = now() WHERE id = 1;
 ```
 
-Turn it off the same way with `'off'`. A POST to the action without
+Turn it off the same way with `'off'`.
+
+The weekly text has its own switch beside it,
+`job_closeout_settings.schedule_reminder_weekly_mode` (`off` or `live`,
+migration `20261201120000_job_schedule_reminder_weekly_switch.sql`). Captain,
+1 Dec 2026: it ships `off`, so only the day-before text goes; missing or
+unreadable reads as off. While it is off a weekly-due job is not texted, writes
+no reminder row or job event, and reads `weekly_text_paused` in the sweep
+answer, which also carries `weekly_mode`. `schedule_reminder_mode` stays the
+master: off means nothing sends. Turn the weekly text back on:
+
+```sql
+UPDATE public.job_closeout_settings SET schedule_reminder_weekly_mode = 'live', updated_by = '<who>', updated_at = now() WHERE id = 1;
+```
+
+A POST to the action without
 `dry_run: false` sends and writes nothing, and answers what it would send. That
 lets someone check one day's list by hand; it is not a mode.
