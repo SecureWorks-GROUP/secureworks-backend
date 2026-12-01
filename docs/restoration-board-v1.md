@@ -49,6 +49,8 @@ paid`).
   and `send_restoration_document` with an invoice to Invoiced, except while a
   quote is being written or is with the builder (an assessment fee does not
   move the card past its quote).
+  A pack (`send_restoration_document` kind `pack`) moves nothing itself: when
+  it carried the quote, record it with `restoration_mark_quote_sent`.
 
 ## Reading the board
 
@@ -151,6 +153,11 @@ To the builder's restoration contact (`restoration_recipients`, named by the
 operator), with ses@ and every address in the builder's `restoration_cc`
 copied, on both routes: the report and photos (`send_mailer_ops_visibility` on
 a restoration card) and the invoice and quote (`send_restoration_document`).
+One email can carry the job's whole pack (owner, 1 Dec 2026):
+`send_restoration_document` with kind `pack` attaches the job's report with the
+quote and/or the invoice (`documents`, default all three), each resolved and
+checked exactly as its single send is, to the same To and copies, as one
+effect and one job event. It refuses whole when any part cannot go.
 ML Builders: To Amber Rollo, copied to its Prime mailer and ses@ (owner,
 12 Nov 2026). Rule: `restorationCcFor` in `ses_mailer_ops_send.ts`.
 

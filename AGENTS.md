@@ -1668,6 +1668,12 @@ actions `restoration_*`. What must not regress:
   document per call, an AUTHORISED or PAID ACCREC invoice on that job or the
   card's restoration quote document, to a listed restoration contact with ses@
   copied, dry run by default. It never mints, authorises or changes money.
+  Kind `pack` (owner, 1 Dec 2026) is the one exception to one document per
+  call: the job's report with the quote and/or the invoice in ONE email, each
+  part resolved by its single-send rule, refused whole when one cannot go, and
+  it moves no board stage (record a sent quote with
+  `restoration_mark_quote_sent`). `send_mailer_ops_visibility` still never
+  carries an invoice or a quote.
   Both restoration routes also copy the builder's
   `makesafe_companies.restoration_cc` (`restorationCcFor`, `20261112190000`;
   ML Builders: its Prime mailer, so its team sees it when the coordinator is

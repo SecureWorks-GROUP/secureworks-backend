@@ -13281,6 +13281,9 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
             to: body.to,
             xero_invoice_id: body.xero_invoice_id,
             job_document_id: body.job_document_id,
+            // kind "pack" (owner, 1 Dec 2026): report + quote and/or invoice in one email.
+            documents: body.documents,
+            report_document_id: body.report_document_id,
             note: body.note,
             attempt_key: body.attempt_key,
             dry_run: body.dry_run,

@@ -13,6 +13,13 @@
 //     are the Xero-rendered PDF, fetched at send time.
 //   - kind "quote": the card's restoration quote document (job_documents type
 //     'other', metadata.restoration_document = 'quote'), its stored PDF.
+// Or the job's pack in ONE email (owner, 1 Dec 2026: "all 3 documents should be
+// in one email"):
+//   - kind "pack": the job's report (its makesafe_report document, the same one
+//     send_mailer_ops_visibility picks) with the quote and/or the invoice, each
+//     resolved and checked exactly as its single kind is. `documents` names the
+//     parts (default report, quote, invoice; at least two; always this order).
+//     One email, one effect, one audit event listing every attachment.
 // Restoration cards only. `to` is required and must be one of the builder's
 // restoration_recipients; ses@ is always copied. Sent from admin@ by ordinary
 // Mail.Send with the SES operation header, proved in Sent Items, exact-once per
@@ -34,7 +41,11 @@ import {
   type SesRouteAttachment,
   type SesRouteSendResult,
 } from "./ses_graph_mail_gateway.ts";
-import { isRestorationCardForMailer, restorationCcFor } from "./ses_mailer_ops_send.ts";
+import {
+  isRestorationCardForMailer,
+  resolveMailerOpsReportAttachment,
+  restorationCcFor,
+} from "./ses_mailer_ops_send.ts";
 import { isRestorationQuoteDocument } from "./restoration_workflow_store.ts";
 import { type SesActionAuth, SesActionError } from "./ses_reporting_actions.ts";
 import type { SesRefusal } from "./ses_reporting_refusals.ts";
@@ -43,10 +54,12 @@ export const RESTORATION_SEND_CONTRACT_VERSION = "restoration-document-send/v1";
 export const RESTORATION_SEND_FROM = SES_RELEASE_MAILBOX;
 export const RESTORATION_SEND_CC = SES_RELEASE_CC;
 
-export type RestorationSendKind = "invoice" | "quote";
+export type RestorationSendKind = "invoice" | "quote" | "pack";
+export type RestorationPackRole = "report" | "quote" | "invoice";
+export const RESTORATION_PACK_ROLES: readonly RestorationPackRole[] = ["report", "quote", "invoice"];
 
 export function isRestorationSendKind(value: unknown): value is RestorationSendKind {
-  return value === "invoice" || value === "quote";
+  return value === "invoice" || value === "quote" || value === "pack";
 }
 
 const SENDABLE_INVOICE_STATUSES = new Set(["AUTHORISED", "PAID"]);
@@ -123,6 +136,29 @@ export function resolveRestorationRecipient(
   return to;
 }
 
+/**
+ * The parts of a pack. Default: report, quote and invoice. A named list must
+ * hold at least two different known parts; the order sent is always report,
+ * quote, invoice, whatever order they were named in.
+ */
+export function resolveRestorationPackRoles(value: unknown): RestorationPackRole[] {
+  if (value == null) return [...RESTORATION_PACK_ROLES];
+  const named = Array.isArray(value) ? value.map((v) => text(v).toLowerCase()) : null;
+  const known = named ? named.filter((v) => (RESTORATION_PACK_ROLES as readonly string[]).includes(v)) : [];
+  const unique = RESTORATION_PACK_ROLES.filter((role) => known.includes(role));
+  if (!named || known.length !== named.length || unique.length !== named.length || unique.length < 2) {
+    throw new SesActionError(
+      400,
+      refusal(
+        "restoration_send_pack_documents_invalid",
+        "documents must name at least two different parts out of report, quote and invoice.",
+        { evidence: { received: value ?? null } },
+      ),
+    );
+  }
+  return unique;
+}
+
 /** A Xero invoice may go only when it is this job's, a sales invoice, and payable. */
 export function assertRestorationInvoiceSendable(
   row: Record<string, unknown> | null,
@@ -193,6 +229,48 @@ export function restorationSendBody(args: {
   return [`Hi,`, opening, note, `Thank you.`].filter(Boolean).join("\n\n");
 }
 
+function packPartPhrase(part: { role: RestorationPackRole; label: string }): string {
+  return part.role === "report"
+    ? "report"
+    : part.role === "quote"
+    ? `quote ${part.label}`
+    : `tax invoice ${part.label}`;
+}
+
+export function restorationPackSubject(args: {
+  parts: Array<{ role: RestorationPackRole; label: string }>;
+  builderRef: string;
+  site: string;
+  jobNumber: string;
+}): string {
+  const phrases = args.parts.map(packPartPhrase);
+  const lead = phrases.length > 1
+    ? `${phrases.slice(0, -1).join(", ")} and ${phrases[phrases.length - 1]}`
+    : phrases.join("");
+  return [lead.charAt(0).toUpperCase() + lead.slice(1), args.builderRef, args.site || args.jobNumber]
+    .filter((part) => text(part))
+    .join(" | ");
+}
+
+export function restorationPackBody(args: {
+  parts: Array<{ role: RestorationPackRole; label: string }>;
+  builderRef: string;
+  site: string;
+  note?: string | null;
+}): string {
+  const where = [args.builderRef, args.site].filter((p) => text(p)).join(", ");
+  const lines = args.parts.map((part) => `- Our ${packPartPhrase(part)}`);
+  const hasQuote = args.parts.some((part) => part.role === "quote");
+  const note = text(args.note);
+  return [
+    `Hi,`,
+    `Please find attached${where ? ` for ${where}` : ""}:\n${lines.join("\n")}`,
+    note,
+    hasQuote ? `Please let us know if you would like us to proceed with the quoted works.` : "",
+    `Thank you.`,
+  ].filter(Boolean).join("\n\n");
+}
+
 export async function restorationSendAttemptHash(input: {
   kind: RestorationSendKind;
   document_id: string;
@@ -217,6 +295,10 @@ export interface SendRestorationDocumentArgs {
   to?: unknown;
   xero_invoice_id?: unknown;
   job_document_id?: unknown;
+  /** kind "pack": which parts go (default report, quote, invoice). */
+  documents?: unknown;
+  /** kind "pack": the exact makesafe_report document (default: the job's current report). */
+  report_document_id?: unknown;
   note?: unknown;
   attempt_key?: unknown;
   dry_run?: unknown;
@@ -232,6 +314,11 @@ export interface SendRestorationDocumentDeps {
   fetchInvoicePdf: (xeroInvoiceId: string) => Promise<Uint8Array>;
   /** Bytes of a stored document (public or signed URL). */
   fetchDocumentBytes: (url: string) => Promise<Uint8Array>;
+  /** The job's report PDF for a pack. Default: the mailer route's own resolver. */
+  resolveReport?: (
+    jobId: string,
+    preferredDocumentId: string | null,
+  ) => Promise<{ job_document_id: string; file_name: string; bytes: Uint8Array; provenance_satisfied?: string | null }>;
 }
 
 export async function sendRestorationDocumentAction(
@@ -262,7 +349,7 @@ export async function sendRestorationDocumentAction(
   if (!isRestorationSendKind(args.kind)) {
     throw new SesActionError(
       400,
-      refusal("restoration_send_kind_invalid", "kind must be 'invoice' or 'quote'.", {
+      refusal("restoration_send_kind_invalid", "kind must be 'invoice', 'quote' or 'pack'.", {
         evidence: { received: args.kind ?? null },
       }),
     );
@@ -287,7 +374,7 @@ export async function sendRestorationDocumentAction(
       409,
       refusal(
         "restoration_send_not_restoration",
-        "This route sends only a restoration card's invoice or quote. Make-safe packs go through SEND IT.",
+        "This route sends only a restoration card's invoice, quote or pack. Make-safe packs go through SEND IT.",
       ),
     );
   }
@@ -333,14 +420,17 @@ export async function sendRestorationDocumentAction(
     ),
   ];
 
-  // ── The one named document ──────────────────────────────────────────────
-  let documentId = "";
-  let documentLabel = "";
-  let fileName = "";
-  let loadBytes: () => Promise<Uint8Array>;
-  let documentEvidence: Record<string, unknown> = {};
-  if (kind === "invoice") {
-    documentId = text(args.xero_invoice_id);
+  // ── The named document, or the parts of a pack ──────────────────────────
+  interface Part {
+    role: RestorationPackRole;
+    document_id: string;
+    label: string;
+    file_name: string;
+    evidence: Record<string, unknown>;
+    loadBytes: () => Promise<Uint8Array>;
+  }
+  const invoicePart = async (): Promise<Part> => {
+    const documentId = text(args.xero_invoice_id);
     if (!documentId) {
       throw new SesActionError(
         400,
@@ -358,9 +448,8 @@ export async function sendRestorationDocumentAction(
       );
     }
     assertRestorationInvoiceSendable(invRes.data, jobId);
-    documentLabel = text(invRes.data.invoice_number) || documentId;
-    fileName = `${documentLabel}.pdf`;
-    documentEvidence = {
+    const documentLabel = text(invRes.data.invoice_number) || documentId;
+    const documentEvidence = {
       xero_invoice_id: documentId,
       invoice_number: invRes.data.invoice_number || null,
       status: text(invRes.data.status).toUpperCase(),
@@ -368,8 +457,16 @@ export async function sendRestorationDocumentAction(
       amount_due: invRes.data.amount_due ?? null,
       reference: invRes.data.reference || null,
     };
-    loadBytes = () => deps.fetchInvoicePdf(documentId);
-  } else {
+    return {
+      role: "invoice",
+      document_id: documentId,
+      label: documentLabel,
+      file_name: `${documentLabel}.pdf`,
+      evidence: documentEvidence,
+      loadBytes: () => deps.fetchInvoicePdf(documentId),
+    };
+  };
+  const quotePart = async (): Promise<Part> => {
     let docRow: Record<string, unknown> | null = null;
     const requested = text(args.job_document_id);
     const docQuery = client.from("job_documents")
@@ -399,12 +496,12 @@ export async function sendRestorationDocumentAction(
         ),
       );
     }
-    documentId = text(docRow.id);
+    const documentId = text(docRow.id);
     const meta = object(docRow.metadata);
-    documentLabel = text(meta.quote_number) || text(meta.restoration_quote_number) ||
+    const documentLabel = text(meta.quote_number) || text(meta.restoration_quote_number) ||
       restorationQuoteNumberFromFileName(text(docRow.file_name)) ||
       text(docRow.file_name).replace(/\.pdf$/i, "");
-    fileName = text(docRow.file_name) || `${documentLabel}.pdf`;
+    const fileName = text(docRow.file_name) || `${documentLabel}.pdf`;
     const url = text(docRow.pdf_url) || text(docRow.storage_url);
     if (!/^https:\/\//i.test(url)) {
       throw new SesActionError(
@@ -412,23 +509,60 @@ export async function sendRestorationDocumentAction(
         refusal("restoration_send_quote_no_file", "The quote document has no stored PDF to send."),
       );
     }
-    documentEvidence = { job_document_id: documentId, file_name: fileName, url };
-    loadBytes = () => deps.fetchDocumentBytes(url);
+    return {
+      role: "quote",
+      document_id: documentId,
+      label: documentLabel,
+      file_name: fileName,
+      evidence: { job_document_id: documentId, file_name: fileName, url },
+      loadBytes: () => deps.fetchDocumentBytes(url),
+    };
+  };
+  const reportPart = async (): Promise<Part> => {
+    const resolve = deps.resolveReport ||
+      ((id: string, preferred: string | null) => resolveMailerOpsReportAttachment(client, id, preferred));
+    const report = await resolve(jobId, text(args.report_document_id) || null);
+    return {
+      role: "report",
+      document_id: text(report.job_document_id),
+      label: "report",
+      file_name: text(report.file_name) || "report.pdf",
+      evidence: {
+        job_document_id: text(report.job_document_id),
+        file_name: text(report.file_name) || "report.pdf",
+        provenance_satisfied: report.provenance_satisfied ?? null,
+      },
+      loadBytes: () => Promise.resolve(report.bytes),
+    };
+  };
+  const roles: RestorationPackRole[] = kind === "pack" ? resolveRestorationPackRoles(args.documents) : [kind];
+  const parts: Part[] = [];
+  for (const role of roles) {
+    parts.push(role === "report" ? await reportPart() : role === "quote" ? await quotePart() : await invoicePart());
   }
+  const isPack = kind === "pack";
+  const documentId = isPack ? parts.map((p) => `${p.role}:${p.document_id}`).join("|") : parts[0].document_id;
+  const documentLabel = parts[0].label;
+  const fileName = parts[0].file_name;
+  const documentEvidence = parts[0].evidence;
 
   const builderRef = text(detail.external_ref);
   const site = [text(job.site_address), text(job.site_suburb)]
     .filter(Boolean)
     .filter((part, index, all) => index === 0 || !all[0].toLowerCase().includes(part.toLowerCase()))
     .join(", ");
-  const subject = restorationSendSubject({
-    kind,
-    documentLabel,
-    builderRef,
-    site,
-    jobNumber: text(job.job_number),
-  });
-  const body = restorationSendBody({ kind, documentLabel, builderRef, site, note: text(args.note) || null });
+  const subject = kind === "pack"
+    ? restorationPackSubject({ parts, builderRef, site, jobNumber: text(job.job_number) })
+    : restorationSendSubject({
+      kind,
+      documentLabel,
+      builderRef,
+      site,
+      jobNumber: text(job.job_number),
+    });
+  const body = kind === "pack"
+    ? restorationPackBody({ parts, builderRef, site, note: text(args.note) || null })
+    : restorationSendBody({ kind, documentLabel, builderRef, site, note: text(args.note) || null });
   const attemptKey = text(args.attempt_key) || null;
   const attemptHash = await restorationSendAttemptHash({
     kind,
@@ -438,20 +572,55 @@ export async function sendRestorationDocumentAction(
     attempt_key: attemptKey,
   });
 
-  // Bytes are read up front so a dry run proves the document can be sent.
-  const bytes = await loadBytes();
-  if (!bytes || bytes.byteLength < 5 || new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-") {
-    throw new SesActionError(
-      409,
-      refusal("restoration_send_not_pdf", "The document bytes are not a PDF; nothing was sent."),
-    );
+  // Bytes are read up front so a dry run proves every document can be sent.
+  const loaded: Array<{ part: Part; name: string; bytes: Uint8Array; hash: string; attachment: SesRouteAttachment }> = [];
+  for (const part of parts) {
+    const partBytes = await part.loadBytes();
+    if (
+      !partBytes || partBytes.byteLength < 5 ||
+      new TextDecoder().decode(partBytes.slice(0, 5)) !== "%PDF-"
+    ) {
+      throw new SesActionError(
+        409,
+        refusal(
+          "restoration_send_not_pdf",
+          isPack
+            ? `The ${part.role} bytes are not a PDF; nothing was sent.`
+            : "The document bytes are not a PDF; nothing was sent.",
+        ),
+      );
+    }
+    const hash = await sesSha256Bytes(partBytes);
+    if (loaded.some((entry) => entry.hash === hash)) {
+      throw new SesActionError(
+        409,
+        refusal(
+          "restoration_send_pack_duplicate_document",
+          `The ${part.role} is the same file as another part of the pack; nothing was sent.`,
+        ),
+      );
+    }
+    // Two parts may not share an attachment name: the builder must tell them apart.
+    const name = loaded.some((entry) => entry.name.toLowerCase() === part.file_name.toLowerCase())
+      ? `${part.role} - ${part.file_name}`
+      : part.file_name;
+    loaded.push({
+      part,
+      name,
+      bytes: partBytes,
+      hash,
+      attachment: { name, contentType: "application/pdf", bytes: partBytes } as SesRouteAttachment,
+    });
   }
-  const contentHash = await sesSha256Bytes(bytes);
-  const attachment: SesRouteAttachment = {
-    name: fileName,
-    contentType: "application/pdf",
-    bytes,
-  } as SesRouteAttachment;
+  const bytes = loaded[0].bytes;
+  const contentHash = loaded[0].hash;
+  const packDocuments = loaded.map((entry) => ({ role: entry.part.role, label: entry.part.label, ...entry.part.evidence }));
+  const packAttachments = loaded.map((entry) => ({
+    role: entry.part.role,
+    name: entry.name,
+    content_hash: entry.hash,
+    size_bytes: entry.bytes.byteLength,
+  }));
 
   const routePayload = {
     route_kind: kind,
@@ -459,7 +628,7 @@ export async function sendRestorationDocumentAction(
     cc: [...cc],
     subject,
     body,
-    attachment_hashes: [contentHash],
+    attachment_hashes: loaded.map((entry) => entry.hash),
     requires_thread_reply: false,
     reply_to_thread_id: null,
     restoration_send: true,
@@ -474,9 +643,9 @@ export async function sendRestorationDocumentAction(
     to: [to],
     cc: [...cc],
     subject,
-    document: documentEvidence,
-    attachment_hash: contentHash,
-    attachment_name: fileName,
+    ...(isPack
+      ? { documents: packDocuments, attachments: packAttachments }
+      : { document: documentEvidence, attachment_hash: contentHash, attachment_name: fileName }),
     attempt_key: attemptKey,
     attempt_hash: attemptHash,
   };
@@ -498,8 +667,12 @@ export async function sendRestorationDocumentAction(
     cc: [...cc],
     subject,
     body,
-    document: documentEvidence,
-    attachment: { name: fileName, content_hash: contentHash, size_bytes: bytes.byteLength },
+    ...(isPack
+      ? { documents: packDocuments, attachments: packAttachments }
+      : {
+        document: documentEvidence,
+        attachment: { name: fileName, content_hash: contentHash, size_bytes: bytes.byteLength },
+      }),
     attempt_key: attemptKey,
   };
   if (dryRun) {
@@ -513,10 +686,11 @@ export async function sendRestorationDocumentAction(
   }
 
   const mailGateway = deps.makeMailGateway(async (hashes) => {
-    if (hashes.length !== 1 || hashes[0] !== contentHash) {
+    const wanted = loaded.map((entry) => entry.hash);
+    if (hashes.length !== wanted.length || hashes.some((hash, index) => hash !== wanted[index])) {
       throw new Error("Restoration send attachment bytes missing for the requested hash");
     }
-    return [attachment];
+    return loaded.map((entry) => entry.attachment);
   });
   const adapter: SesExternalAdapter<typeof routePayload, SesRouteSendResult> = {
     dispatch: (payload, context) => mailGateway.createDraftAndSend(payload, context),
