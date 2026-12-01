@@ -1292,6 +1292,12 @@ import { createSesGraphMailGateway } from './ses_graph_mail_gateway.ts'
 import { resolveSesOwnerDirectedApproval } from './ses_owner_directed_approval.ts'
 import { sendRestorationDocumentAction } from './restoration_send.ts'
 import {
+  getScanJobDetailAction,
+  listScanJobsAction,
+  promoteScanPhotosAction,
+  SecureScanActionError,
+} from './securescan_actions.ts'
+import {
   sendMailerOpsVisibilityAction,
   isMailerOpsRouteKind,
   type MailerOpsRouteKind,
@@ -6663,6 +6669,8 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       // the quote revisions, the builder's decision and the invoice hand-off
       // object. The four restoration WRITES are deliberately not listed here.
       'restoration_plan',
+      'scan_jobs_for_job',
+      'scan_job_detail',
       // Review & Send Revise Pack loop — notes and draft-refresh requests only.
       'list_draft_notes',
       // add_draft_note is intentionally privileged-human only: the routine may
@@ -11088,6 +11096,34 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
           userId: authMode === 'jwt' ? authUser?.id || null : null,
           orgId: authMode === 'jwt' ? authUser?.orgId || null : null,
         })
+      }
+      case 'scan_jobs_for_job':
+      case 'scan_job_detail':
+      case 'scan_job_promote_photos': {
+        const scanRead = action === 'scan_jobs_for_job' || action === 'scan_job_detail'
+        if (
+          !_opsApiCallerIsStaffOperator(authMode, authUser) &&
+          !(scanRead && authMode === 'routine')
+        ) {
+          return json({ error: 'An authorised operator session is required.', code: 'operator_access_required' }, 403)
+        }
+        try {
+          if (action === 'scan_jobs_for_job') {
+            return json(await listScanJobsAction(client, url.searchParams))
+          }
+          if (action === 'scan_job_detail') {
+            return json(await getScanJobDetailAction(client, url.searchParams))
+          }
+          return json(await promoteScanPhotosAction(client, body || {}, {
+            bindCycle: bindMakesafeMediaToCurrentCycle,
+            defaultOrgId: DEFAULT_ORG_ID,
+          }))
+        } catch (error) {
+          if (error instanceof SecureScanActionError) {
+            return json({ error: error.message, code: error.code }, error.status)
+          }
+          throw error
+        }
       }
       // Quote builder (docs/quote-builder-contract.md). Staff JWT or the
       // privileged ops key only: absent from ROUTINE_ALLOWED_ACTIONS,
