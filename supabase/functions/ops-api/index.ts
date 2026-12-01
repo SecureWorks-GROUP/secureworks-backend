@@ -5,6 +5,7 @@ import { deleteHoldingInvoice, guardedJobs, lineSendLogCode, holdWholeJob, isKep
 import { LEFT_HIDDEN_WORDS, readJobAmountsState, type LineHoldFacts } from './trade_line_hold.ts'
 import { REIMBURSEMENT_FLAG, loadUndatedReimbursementDraft, isReimbursementItem, resolveReimbursementExtras, receiptHasLiveTradeInvoice, retryReimbursementClaims, reimbursementDbLine, ownMoneyReimbursementItems, reimbursementSkipAnswer } from './trade_invoice_reimbursement.ts'
 import { ExpenseCaptureError, expenseCaptureFields, expenseNextStep, refuseBilledReimbursement } from './expense_capture_v2.ts'
+import { processFastPersonalReimbursement } from './expense_reimbursement_fast.ts'
 import { assertUnbookedApprovalConfirmed, assertUnbookedMoveAllowed, expenseJobIdOf, expenseUnbookedJobMark } from './expense_own_job.ts'
 import { listExpenseReceipts } from './expense_list.ts'
 import { factReadOn } from './fact_reader_switch.ts'
@@ -65940,7 +65941,49 @@ export async function updateExpense(
     metadata: { auth_mode: authCtx?.mode || 'api_key', operator: authCtx?.user?.id || null },
   })
 
-  return { success: true, expense_id, updated_fields: updatedFields(), next_step: expenseNextStep(saved), ...(saved.unbooked_job_id ? { not_booked_on_job: true } : {}) }
+  // Fast personal-card reimbursement pathway (behind fast_trade_reimbursement_v1):
+  // creates a separate Xero DRAFT bill payable to the trade with receipt attached,
+  // emails finance@secureworkswa.com.au, and texts Esther. Never fails the save.
+  let fastReimb: {
+    ran: boolean;
+    xero_bill_id?: string | null;
+    receipt_attached?: boolean;
+    finance_emailed?: boolean;
+    esther_texted?: boolean;
+    next_step?: string;
+  } | null = null
+  if (saved.payment_method === 'personal_card' && !row.xero_bill_id) {
+    try {
+      fastReimb = await processFastPersonalReimbursement(client, {
+        orgId: DEFAULT_ORG_ID,
+        expenseId: expense_id,
+        preflight: preflightExpense,
+        receiptHasLiveTradeInvoice,
+        getToken,
+        xeroPost,
+        recordDraft: recordXeroDraft,
+        sendSms: sendSmsViaGhl,
+        logEvent: logBusinessEvent,
+      })
+    } catch (e) {
+      console.error('[ops-api] fast personal reimbursement error (non-blocking):', (e as Error).message)
+    }
+  }
+
+  return {
+    success: true,
+    expense_id,
+    updated_fields: updatedFields(),
+    next_step: fastReimb?.next_step || expenseNextStep(saved),
+    ...(saved.unbooked_job_id ? { not_booked_on_job: true } : {}),
+    ...(fastReimb?.ran ? {
+      reimbursement_draft_created: Boolean(fastReimb.xero_bill_id),
+      xero_bill_id: fastReimb.xero_bill_id || null,
+      receipt_attached: Boolean(fastReimb.receipt_attached),
+      finance_emailed: Boolean(fastReimb.finance_emailed),
+      esther_texted: Boolean(fastReimb.esther_texted),
+    } : {}),
+  }
 }
 
 // suggestJobForExpense — ranks likely jobs for an expense submission.
