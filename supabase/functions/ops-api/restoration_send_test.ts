@@ -12,7 +12,10 @@ import {
 } from "./ses_external_effects.ts";
 import {
   assertRestorationInvoiceSendable,
+  resolveRestorationPackRoles,
   resolveRestorationRecipient,
+  restorationPackBody,
+  restorationPackSubject,
   restorationSendBody,
   restorationQuoteNumberFromFileName,
   restorationSendSubject,
@@ -293,4 +296,242 @@ Deno.test("restoration send: the builder's restoration_cc is copied beside ses@,
   );
   assertEquals(result.cc, ["ses@secureworkswa.com.au", "mlb.mailer@primeeco.tech"]);
   assertEquals((sends[0].route as Row).cc, ["ses@secureworkswa.com.au", "mlb.mailer@primeeco.tech"]);
+});
+
+// ── kind "pack": the report, the quote and the invoice in one email ─────────
+
+const REPORT_PDF = new TextEncoder().encode("%PDF-1.4\n% restoration-pack-report\n%%EOF\n");
+const QUOTE_PDF = new TextEncoder().encode("%PDF-1.4\n% restoration-pack-quote\n%%EOF\n");
+const INVOICE_PDF = new TextEncoder().encode("%PDF-1.4\n% restoration-pack-invoice\n%%EOF\n");
+
+function packDeps(store: MemoryEffectStore, sends: Row[], over: Record<string, unknown> = {}) {
+  return {
+    ...deps(store, sends),
+    fetchInvoicePdf: (_id: string) => Promise.resolve(INVOICE_PDF),
+    fetchDocumentBytes: (_url: string) => Promise.resolve(QUOTE_PDF),
+    resolveReport: (_jobId: string, preferred: string | null) =>
+      Promise.resolve({
+        job_document_id: preferred || "doc-report",
+        file_name: "Restoration Report - SWMS-261709.pdf",
+        bytes: REPORT_PDF,
+        provenance_satisfied: "job_document_bound",
+      }),
+    ...over,
+  };
+}
+
+Deno.test("restoration send: a pack is one email carrying the report, the quote and the invoice", async () => {
+  const { client, inserted } = makeClient({ cc: ["mailer@builder.example"] });
+  const store = new MemoryEffectStore();
+  const sends: Row[] = [];
+  const result = await sendRestorationDocumentAction(
+    client,
+    API,
+    { job_id: JOB_ID, kind: "pack", to: AMBER, xero_invoice_id: "inv-1", dry_run: false },
+    packDeps(store, sends) as any,
+  );
+  assertEquals(result.success, true);
+  assertEquals(result.kind, "pack");
+  assertEquals(sends.length, 1);
+  const route = sends[0].route as Row;
+  const atts = sends[0].atts as Array<Row>;
+  assertEquals(atts.length, 3);
+  assertEquals(atts.map((a) => a.name), [
+    "Restoration Report - SWMS-261709.pdf",
+    "Restoration Quote - SWMS-261709-Q2.pdf",
+    "INV-1891.pdf",
+  ]);
+  assertEquals((route.attachment_hashes as string[]).length, 3);
+  assertEquals(route.recipients, [AMBER]);
+  assertEquals(route.cc, ["ses@secureworkswa.com.au", "mailer@builder.example"]);
+  assertEquals(
+    route.subject,
+    "Report, quote SWMS-261709-Q2 and tax invoice INV-1891 | MLR-41228 | 18A Devon Way, Lynwood",
+  );
+  assertEquals((result.documents as Row[]).map((d) => d.role), ["report", "quote", "invoice"]);
+  assertEquals((result.attachments as Row[]).length, 3);
+  assertEquals(result.document, undefined);
+  assertEquals(store.dispatches, 1);
+  assertEquals(store.row?.state, "confirmed");
+  assertEquals(inserted.filter((r) => r.event_type === "restoration_document_sent").length, 1);
+});
+
+Deno.test("restoration send: a pack dry run sends nothing and shows every attachment", async () => {
+  const { client } = makeClient();
+  const store = new MemoryEffectStore();
+  const sends: Row[] = [];
+  const result = await sendRestorationDocumentAction(
+    client,
+    API,
+    { job_id: JOB_ID, kind: "pack", to: AMBER, xero_invoice_id: "inv-1" },
+    packDeps(store, sends) as any,
+  );
+  assertEquals(result.dry_run, true);
+  assertEquals(sends.length, 0);
+  assertEquals(store.row, null);
+  assertEquals((result.attachments as Row[]).map((a) => a.role), ["report", "quote", "invoice"]);
+  assertStringIncludes(String(result.body), "- Our report");
+  assertStringIncludes(String(result.body), "- Our quote SWMS-261709-Q2");
+  assertStringIncludes(String(result.body), "- Our tax invoice INV-1891");
+});
+
+Deno.test("restoration send: a pack refuses whole when one part cannot go", async () => {
+  // A DRAFT invoice.
+  {
+    const { client } = makeClient({ invoiceStatus: "DRAFT" });
+    const sends: Row[] = [];
+    const err = await assertRejects(
+      () =>
+        sendRestorationDocumentAction(
+          client,
+          API,
+          { job_id: JOB_ID, kind: "pack", to: AMBER, xero_invoice_id: "inv-1", dry_run: false },
+          packDeps(new MemoryEffectStore(), sends) as any,
+        ),
+      SesActionError,
+    );
+    assertEquals(refusalCode(err), "restoration_send_invoice_not_authorised");
+    assertEquals(sends.length, 0);
+  }
+  // No invoice named.
+  {
+    const { client } = makeClient();
+    const err = await assertRejects(
+      () =>
+        sendRestorationDocumentAction(
+          client,
+          API,
+          { job_id: JOB_ID, kind: "pack", to: AMBER, dry_run: false },
+          packDeps(new MemoryEffectStore(), []) as any,
+        ),
+      SesActionError,
+    );
+    assertEquals(refusalCode(err), "restoration_send_invoice_required");
+  }
+  // No quote on the job.
+  {
+    const { client } = makeClient({ quoteDoc: false });
+    const err = await assertRejects(
+      () =>
+        sendRestorationDocumentAction(
+          client,
+          API,
+          { job_id: JOB_ID, kind: "pack", to: AMBER, xero_invoice_id: "inv-1", dry_run: false },
+          packDeps(new MemoryEffectStore(), []) as any,
+        ),
+      SesActionError,
+    );
+    assertEquals(refusalCode(err), "restoration_send_quote_missing");
+  }
+  // A part that is not a PDF.
+  {
+    const { client } = makeClient();
+    const sends: Row[] = [];
+    const err = await assertRejects(
+      () =>
+        sendRestorationDocumentAction(
+          client,
+          API,
+          { job_id: JOB_ID, kind: "pack", to: AMBER, xero_invoice_id: "inv-1", dry_run: false },
+          packDeps(new MemoryEffectStore(), sends, {
+            fetchInvoicePdf: () => Promise.resolve(new TextEncoder().encode("<html>not a pdf</html>")),
+          }) as any,
+        ),
+      SesActionError,
+    );
+    assertEquals(refusalCode(err), "restoration_send_not_pdf");
+    assertEquals(sends.length, 0);
+  }
+  // Two parts with the same bytes.
+  {
+    const { client } = makeClient();
+    const err = await assertRejects(
+      () =>
+        sendRestorationDocumentAction(
+          client,
+          API,
+          { job_id: JOB_ID, kind: "pack", to: AMBER, xero_invoice_id: "inv-1", dry_run: false },
+          packDeps(new MemoryEffectStore(), [], { fetchInvoicePdf: () => Promise.resolve(QUOTE_PDF) }) as any,
+        ),
+      SesActionError,
+    );
+    assertEquals(refusalCode(err), "restoration_send_pack_duplicate_document");
+  }
+});
+
+Deno.test("restoration send: a pack may be the report and the invoice only, and keeps the To rule", async () => {
+  const { client } = makeClient({ quoteDoc: false });
+  const store = new MemoryEffectStore();
+  const sends: Row[] = [];
+  const result = await sendRestorationDocumentAction(
+    client,
+    API,
+    {
+      job_id: JOB_ID,
+      kind: "pack",
+      to: AMBER,
+      xero_invoice_id: "inv-1",
+      documents: ["invoice", "report"],
+      report_document_id: "doc-report-7",
+      dry_run: false,
+    },
+    packDeps(store, sends) as any,
+  );
+  assertEquals((result.documents as Row[]).map((d) => d.role), ["report", "invoice"]);
+  assertEquals((result.documents as Row[])[0].job_document_id, "doc-report-7");
+  assertEquals((sends[0].atts as Row[]).length, 2);
+  assertEquals(String((sends[0].route as Row).subject).startsWith("Report and tax invoice INV-1891"), true);
+  assertEquals(String(result.body).includes("proceed with the quoted works"), false);
+
+  const other = makeClient();
+  const err = await assertRejects(
+    () =>
+      sendRestorationDocumentAction(
+        other.client,
+        API,
+        { job_id: JOB_ID, kind: "pack", to: "someone@else.example", xero_invoice_id: "inv-1", dry_run: false },
+        packDeps(new MemoryEffectStore(), []) as any,
+      ),
+    SesActionError,
+  );
+  assertEquals(refusalCode(err), "restoration_send_to_not_allowed");
+});
+
+Deno.test("restoration send: pack parts are a closed list of at least two, always in one order", () => {
+  assertEquals(resolveRestorationPackRoles(undefined), ["report", "quote", "invoice"]);
+  assertEquals(resolveRestorationPackRoles(["invoice", "quote"]), ["quote", "invoice"]);
+  for (const bad of [["report"], ["report", "report"], ["report", "photos"], "report,quote", []]) {
+    let code = "";
+    try {
+      resolveRestorationPackRoles(bad);
+    } catch (err) {
+      code = refusalCode(err);
+    }
+    assertEquals(code, "restoration_send_pack_documents_invalid");
+  }
+  const parts = [
+    { role: "report" as const, label: "report" },
+    { role: "quote" as const, label: "SWRESTO-1-Q1" },
+  ];
+  assertEquals(
+    restorationPackSubject({ parts, builderRef: "MLB-1", site: "", jobNumber: "SWRESTO-1" }),
+    "Report and quote SWRESTO-1-Q1 | MLB-1 | SWRESTO-1",
+  );
+  assertStringIncludes(restorationPackBody({ parts, builderRef: "MLB-1", site: "1 Test St", note: "A note." }), "A note.");
+});
+
+Deno.test("restoration send: a single invoice send is unchanged by the pack kind", async () => {
+  const { client } = makeClient();
+  const store = new MemoryEffectStore();
+  const sends: Row[] = [];
+  const result = await sendRestorationDocumentAction(
+    client,
+    API,
+    { job_id: JOB_ID, kind: "invoice", to: AMBER, xero_invoice_id: "inv-1", dry_run: false },
+    deps(store, sends) as any,
+  );
+  assertEquals(Object.keys(result).includes("documents"), false);
+  assertEquals((result.attachment as Row).name, "INV-1891.pdf");
+  assertEquals((result.document as Row).invoice_number, "INV-1891");
+  assertEquals(((sends[0].route as Row).attachment_hashes as string[]).length, 1);
 });
