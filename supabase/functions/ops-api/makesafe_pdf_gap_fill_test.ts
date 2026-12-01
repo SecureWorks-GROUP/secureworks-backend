@@ -120,3 +120,60 @@ Different Person`,
     ),
   );
 });
+
+Deno.test("suburb derivation reads a one-line WA address against the locality list", () => {
+  // Ambrose's own one-line shape: no comma, no postcode.
+  assertEquals(
+    deriveSuburbFromAddress("188A Eighth Avenue Inglewood WA"),
+    "Inglewood",
+  );
+  // A two-word suburb: the longest listed run wins, never the last word.
+  assertEquals(
+    deriveSuburbFromAddress("2 Third Avenue Burns Beach WA"),
+    "Burns Beach",
+  );
+  // The same shape with a postcode.
+  assertEquals(
+    deriveSuburbFromAddress("12 Example Road City Beach WA 6015"),
+    "City Beach",
+  );
+});
+
+Deno.test("suburb derivation keeps the comma and postcode shape as it was", () => {
+  // Unlisted names still come back from the comma + postcode shape.
+  assertEquals(
+    deriveSuburbFromAddress("8 Example Pl, Testville, WA 6027"),
+    "Testville",
+  );
+  assertEquals(
+    deriveSuburbFromAddress("8 Syrinx Pl, Mullaloo, WA 6027"),
+    "Mullaloo",
+  );
+  assertEquals(
+    deriveSuburbFromAddress("12 Example Mews, Beeliar WA 6164, Australia"),
+    "Beeliar",
+  );
+});
+
+Deno.test("suburb derivation never guesses outside the one-line WA shape", () => {
+  assertEquals(deriveSuburbFromAddress("3 Example Street Testville WA"), null);
+  assertEquals(deriveSuburbFromAddress("5 Beach Road WA"), null);
+  assertEquals(deriveSuburbFromAddress("12 Example Street WA 6000"), null);
+  // A suburb alone is not an address with a street.
+  assertEquals(deriveSuburbFromAddress("Inglewood WA"), null);
+  // No state marker: not read as a WA address.
+  assertEquals(deriveSuburbFromAddress("188A Eighth Avenue Inglewood"), null);
+  // A comma with no postcode, other state spellings and a country tail are
+  // not the one-line shape.
+  assertEquals(deriveSuburbFromAddress("4 Example St, Mount Lawley WA"), null);
+  assertEquals(
+    deriveSuburbFromAddress("4 Example St Mount Lawley Western Australia"),
+    null,
+  );
+  assertEquals(deriveSuburbFromAddress("4 Example St Mount Lawley W.A."), null);
+  assertEquals(
+    deriveSuburbFromAddress("1 Hay Street Perth WA, Australia"),
+    null,
+  );
+  assertEquals(deriveSuburbFromAddress(null), null);
+});

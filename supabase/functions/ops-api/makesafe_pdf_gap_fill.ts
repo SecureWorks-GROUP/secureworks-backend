@@ -3,6 +3,7 @@
 // never calls a model and never overwrites a populated field.
 
 import { extractClientFieldsFromPdfText } from "./makesafe_pdf_client_fields.ts";
+import { WA_LOCALITIES } from "./wa_localities.ts";
 
 export type PdfGapFillField =
   | "client_name"
@@ -121,15 +122,37 @@ function titleCaseSuburb(value: string): string {
     .replace(/\s+/g, " ");
 }
 
+// Ambrose's one-line shape, "188A Eighth Avenue Inglewood WA": no comma, then
+// WA with an optional postcode.
+const COMMALESS_WA_ADDRESS_RE = /^([^,]+?)\s+WA(?:\s+\d{4})?$/i;
+const WA_LOCALITY_SET: ReadonlySet<string> = new Set(WA_LOCALITIES);
+const WA_LOCALITY_MAX_WORDS = Math.max(
+  ...WA_LOCALITIES.map((name) => name.split(" ").length),
+);
+
+// The suburb is the longest run of words just before WA that is a WA locality,
+// leaving at least one word for the street. No match is no suburb.
+function deriveSuburbFromLocalityList(address: string): string | null {
+  const head = address.match(COMMALESS_WA_ADDRESS_RE)?.[1];
+  if (!head) return null;
+  const words = head.split(/\s+/);
+  const longest = Math.min(WA_LOCALITY_MAX_WORDS, words.length - 1);
+  for (let count = longest; count >= 1; count--) {
+    const candidate = words.slice(-count).join(" ").toUpperCase();
+    if (WA_LOCALITY_SET.has(candidate)) return titleCaseSuburb(candidate);
+  }
+  return null;
+}
+
 export function deriveSuburbFromAddress(address: string | null): string | null {
-  const withoutCountry = clean(address)?.replace(TRAILING_COUNTRY_RE, "") ||
-    null;
-  if (!withoutCountry) return null;
-  const match = withoutCountry.match(
+  const cleaned = clean(address);
+  if (!cleaned) return null;
+  const match = cleaned.replace(TRAILING_COUNTRY_RE, "").match(
     /,\s*([A-Za-z][A-Za-z .'-]{1,60}?)\s*,?\s*(?:WA|W\.A\.|Western Australia)\s+\d{4}\s*$/i,
   );
   const suburb = clean(match?.[1]);
-  return suburb ? titleCaseSuburb(suburb) : null;
+  if (suburb) return titleCaseSuburb(suburb);
+  return deriveSuburbFromLocalityList(cleaned);
 }
 
 export function gapFillFromWorkOrderPdf(

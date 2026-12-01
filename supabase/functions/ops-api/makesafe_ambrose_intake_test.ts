@@ -245,6 +245,27 @@ Deno.test("customer fields come from the insured's blocks, never our details or 
   );
 });
 
+Deno.test("an Ambrose address with no postcode gets its listed suburb on the case", () => {
+  // The 29 Nov 2026 repair work orders: one line, no comma, no postcode.
+  for (
+    const [address, suburb] of [
+      ["188A Eighth Avenue Inglewood WA", "Inglewood"],
+      ["2 Third Avenue Burns Beach WA", "Burns Beach"],
+    ]
+  ) {
+    const plan = onlyCase("no-postcode-1", { ...REPAIR, address });
+    assertEquals(plan.identity.jobFamily, "repair");
+    assertEquals(plan.identity.siteAddress, address);
+    assertEquals(plan.identity.siteSuburb, suburb);
+  }
+  // A name the WA list does not hold is still left empty, never guessed.
+  const unlisted = onlyCase("no-postcode-2", {
+    ...REPAIR,
+    address: "4/7 Sample Road Demo Park WA",
+  });
+  assertEquals(unlisted.identity.siteSuburb, null);
+});
+
 Deno.test("a schedule PDF ahead of the purchase order does not stop the Ambrose reader", () => {
   const source = ambroseSource("sched-1", REPAIR);
   const po = source.pdfDocuments![0];
