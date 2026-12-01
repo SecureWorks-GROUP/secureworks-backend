@@ -101,6 +101,8 @@ export type SenderIdentity = {
     | "approved_domain"
     | "supplier_contact_address"
     | "supplier_contact_domain"
+    | "xero_relay_approved"
+    | "xero_relay_contact"
     | "capture_hint"
     | null;
   // True for an address on (or the domain of) the approved order email list:
@@ -269,6 +271,40 @@ export function supplierKeyOf(name: unknown): string {
 
 // ── Who sent it ───────────────────────────────────────────────────────────
 
+/** Extracts the supplier name from a Xero-relayed invoice email subject
+ * (e.g. "Invoice INV-91477 from R&R FENCING for SECUREWORKS WA PTY LTD"). */
+export function xeroRelayedSupplierName(
+  fromEmail: string | null,
+  subject: string | null | undefined,
+): string | null {
+  const from = emailAddressOf(fromEmail);
+  if (!from || domainOf(from) !== "post.xero.com") return null;
+  const s = text(subject).trim();
+  if (!s) return null;
+  const m = /\bfrom\s+(.+?)(?:\s+for\s+secure\s*works|\s+is\s+(?:due|overdue)|\s*$)/i.exec(s);
+  if (!m) return null;
+  const name = m[1].replace(/[.\-–—:,]+$/, "").trim();
+  return name.length >= 2 ? name : null;
+}
+
+/** True when an inbound email is a sales referral lead (e.g. Stratco Lead
+ * Assignment) or retail promo blast (e.g. Bunnings weekend deals) rather than
+ * a supplier material order email. */
+export function isNonOrderReferralOrPromo(
+  fromEmail: string | null,
+  subject: string | null | undefined,
+): boolean {
+  const from = emailAddressOf(fromEmail) ?? "";
+  const s = text(subject).trim();
+  if (/^leads@stratcowa\.com\.au$/i.test(from)) return true;
+  if (/\bstratco\s+lead(?:\s+#|\s+assignment)/i.test(s)) return true;
+  if (/@powerpass\.bunnings\.com\.au$/i.test(from)) return true;
+  if (/\b(huge trade deals|meet einhell|weekend deals|special offers|newsletter)\b/i.test(s)) {
+    return true;
+  }
+  return false;
+}
+
 /** Who an email is from: one of our suppliers (and which), or not. The
  * approved order email list wins over the Xero contacts. */
 export function identifySender(
@@ -276,6 +312,7 @@ export function identifySender(
   approved: ApprovedSupplierSender[],
   contacts: SupplierContact[],
   captureHint: string | null = null,
+  subject: string | null = null,
 ): SenderIdentity {
   const none: SenderIdentity = {
     is_supplier: false,
@@ -374,6 +411,39 @@ export function identifySender(
       "supplier_contact_domain",
     );
     if (byContactDomain) return byContactDomain;
+  }
+
+  // Xero-relayed supplier invoice emails (messaging-service@post.xero.com):
+  // identify the actual supplier from "Invoice ... from <SUPPLIER> for SECUREWORKS...".
+  const relayedName = xeroRelayedSupplierName(from, subject);
+  if (relayedName) {
+    const relKey = supplierKeyOf(relayedName);
+    if (relKey) {
+      const appHits = approved.filter((a) =>
+        a.supplier_key === relKey || supplierKeyOf(a.supplier_name) === relKey
+      );
+      if (appHits.length === 1) {
+        return {
+          is_supplier: true,
+          supplier_key: appHits[0].supplier_key,
+          supplier_name: appHits[0].supplier_name,
+          supplier_ids: [...new Set(appHits[0].supplier_ids)],
+          via: "xero_relay_approved",
+          order_desk: false,
+        };
+      }
+      const contactHits = contacts.filter((c) => supplierKeyOf(c.name) === relKey);
+      const byRelayContact = contactFor(contactHits, "xero_relay_contact");
+      if (byRelayContact) return byRelayContact;
+      return {
+        is_supplier: true,
+        supplier_key: relKey,
+        supplier_name: relayedName,
+        supplier_ids: [],
+        via: "xero_relay_contact",
+        order_desk: false,
+      };
+    }
   }
 
   if (captureHint === "supplier") {
@@ -952,29 +1022,82 @@ function words(value: string | null): string[] {
   );
 }
 
-// How strongly an email points at a job: its street (number and name), its
-// client's surname, its suburb.
+const STREET_SUFFIX_MAP: Record<string, string> = {
+  place: "pl", pl: "pl",
+  court: "ct", ct: "ct",
+  road: "rd", rd: "rd",
+  street: "st", st: "st",
+  avenue: "ave", ave: "ave",
+  drive: "dr", dr: "dr",
+  close: "cl", cl: "cl",
+  crescent: "cr", cres: "cr", cr: "cr",
+  terrace: "tce", tce: "tce",
+  lane: "ln", ln: "ln",
+  parade: "pde", pde: "pde",
+  boulevard: "bvd", blvd: "bvd", bvd: "bvd",
+  grove: "gr", gr: "gr",
+  circuit: "cir", cir: "cir",
+  way: "way",
+};
+
+/** Normalises Australian street suffixes so "9 Moorby Place" / "3 Elm Court"
+ * compares cleanly against "6 Moorby Pl" / "3 Elm Ct". */
+export function normaliseStreetText(value: string): string {
+  const tokens = value.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().split(/\s+/).filter(Boolean);
+  return ` ${tokens.map((t) => STREET_SUFFIX_MAP[t] ?? t).join(" ")} `;
+}
+
+function yourRefTokens(haystack: string): string[] {
+  const out: string[] = [];
+  const re = /\byour\s+ref[:\s-]+([a-z0-9][a-z0-9 .'-]{1,36})/gi;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(haystack)) !== null) {
+    const clean = m[1].split(/[\r\n|,;()]/)[0].trim();
+    if (clean.length >= 2) out.push(clean);
+  }
+  return out;
+}
+
+// How strongly an email points at a job: its street (number and name),
+// street name + suffix (catches minor number typos like 9 vs 6 Moorby Pl),
+// explicit "Your Ref: <ClientName>", client surname, and suburb.
 function jobScore(job: JobHint | undefined, haystack: string): {
   score: number;
   reason: string;
 } {
   if (!job) return { score: 0, reason: "" };
-  const h = ` ${haystack.toLowerCase().replace(/[^a-z0-9]+/g, " ")} `;
+  const h = normaliseStreetText(haystack);
   let score = 0;
   const reasons: string[] = [];
-  const address = text(job.site_address).toLowerCase();
-  const street = /(\d+[a-z]?)\s+([a-z][a-z' -]{2,})/.exec(address);
+  const addressNorm = normaliseStreetText(text(job.site_address));
+  const street = /\s(\d+[a-z]?)\s+([a-z]{3,})(?:\s+(pl|ct|rd|st|ave|dr|cl|cr|tce|ln|pde|bvd|gr|cir|way))?\s/.exec(addressNorm);
   if (street) {
-    const name = street[2].trim().split(/\s+/)[0];
-    if (name.length >= 3 && h.includes(` ${street[1]} ${name} `)) {
+    const num = street[1];
+    const name = street[2];
+    const suffix = street[3] || "";
+    if (h.includes(` ${num} ${name} `)) {
       score += 3;
       reasons.push("site address");
+    } else if (name.length >= 5 && suffix && h.includes(` ${name} ${suffix} `)) {
+      score += 2;
+      reasons.push("street name");
     }
   }
-  const surname = words(job.client_name).pop();
-  if (surname && surname.length >= 3 && h.includes(` ${surname} `)) {
-    score += 2;
-    reasons.push("client name");
+  const clientWords = words(job.client_name);
+  const refs = yourRefTokens(haystack);
+  const refClientHit = refs.some((ref) => {
+    const refWords = words(ref);
+    return refWords.length > 0 && refWords.some((rw) => rw.length >= 3 && clientWords.includes(rw));
+  });
+  if (refClientHit) {
+    score += 3;
+    reasons.push("your ref (client name)");
+  } else {
+    const surname = clientWords.length > 0 ? clientWords[clientWords.length - 1] : null;
+    if (surname && surname.length >= 3 && h.includes(` ${surname} `)) {
+      score += 2;
+      reasons.push("client name");
+    }
   }
   const suburb = text(job.site_suburb).toLowerCase().trim();
   if (
@@ -1144,7 +1267,11 @@ export function matchEmail(
       ...jobScore(inputs.jobsById.get(o.job_id), haystack),
     })).sort((a, b) => b.score - a.score);
     const top = scored[0];
-    if (top && top.score >= 3 && (scored.length === 1 || scored[1].score < top.score)) {
+    const strongAccountsHit = top && (
+      top.score >= 3 ||
+      (top.score >= 2 && top.reason.includes("street"))
+    );
+    if (strongAccountsHit && (scored.length === 1 || scored[1].score < top.score)) {
       return {
         state: "needs_confirmation",
         rung: "best_guess",

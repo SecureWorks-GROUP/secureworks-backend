@@ -29,6 +29,7 @@ import { insertCapturedEvidence } from "../_shared/evidence/capture_guard.ts";
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createOrgConfigXeroCooldownStore, createXeroCooldownFetch, XeroCooldownError, xeroAppKey, xeroRateLimitDetails, xeroRateLimitError } from '../_shared/xero_cooldown.ts'
 import { handlePublicDeliveryConfirm } from './delivery_confirm.ts'
+import { handlePublicJobCloseout } from './job_closeout_public.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { verifyServiceCredential } from '../_shared/service_credential.ts'
 import { XeroQuoteWriteError, xeroQuoteFailureWarning } from './xero_quote_outcome.ts'
@@ -890,6 +891,10 @@ serve(async (req: Request) => {
     // Public token-scoped Client Delivery Notice & On-Site Arrival Confirmation.
     if (path === 'delivery-confirm') {
       return await handlePublicDeliveryConfirm(req, sb)
+    }
+    // Public token-scoped 3-Gate Client Happy Closeout & Google Review.
+    if (path === 'job-closeout') {
+      return await handlePublicJobCloseout(req, sb)
     }
 
     // ── Auth (only for send/send-invoice/send-runs — view/accept/decline are public client endpoints) ──

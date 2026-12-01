@@ -19,7 +19,7 @@
 // and cookies, Authorization, apikey and x-api-key are never forwarded.
 // The backend's side of this map: supabase/functions/_shared/customer_public_host.ts.
 
-export const CUSTOMER_QUOTE_ROUTES = ['view', 'accept', 'decline', 'payment-confirmed', 'upload-plans', 'model', 'delivery-confirm']
+export const CUSTOMER_QUOTE_ROUTES = ['view', 'accept', 'decline', 'payment-confirmed', 'upload-plans', 'model', 'delivery-confirm', 'job-closeout']
 export const CUSTOMER_FILE_BUCKETS = ['job-pdfs', 'quote-views']
 
 export const DEFAULTS = {

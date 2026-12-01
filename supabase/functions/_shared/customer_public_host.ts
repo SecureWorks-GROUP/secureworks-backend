@@ -15,7 +15,7 @@
 // cloudflare/quote-proxy/test/roundtrip_test.ts proves both sides agree.
 
 /** send-quote routes a customer uses. Staff routes (send, send-runs, send-invoice, status, ...) are never on the public host. */
-export const CUSTOMER_QUOTE_ROUTES = ['view', 'accept', 'decline', 'payment-confirmed', 'upload-plans', 'model', 'delivery-confirm'] as const
+export const CUSTOMER_QUOTE_ROUTES = ['view', 'accept', 'decline', 'payment-confirmed', 'upload-plans', 'model', 'delivery-confirm', 'job-closeout'] as const
 
 /** Public storage buckets a customer link may name: the quote PDF and web quote, and the viewer's page copies. */
 export const CUSTOMER_FILE_BUCKETS = ['job-pdfs', 'quote-views'] as const

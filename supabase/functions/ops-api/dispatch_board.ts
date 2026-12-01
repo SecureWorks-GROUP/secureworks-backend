@@ -1448,6 +1448,7 @@ export type DispatchBoardContext = {
   suggestionsByJob?: Map<string, any[]> | null;
   siteChecksByJob?: Map<string, any> | null;
   deliveryPlansByJob?: Map<string, any> | null;
+  closeoutsByJob?: Map<string, any> | null;
 };
 
 // The board fields of one job for the view asked for, or null when the job is
@@ -1572,6 +1573,30 @@ export function dispatchBoardRow(
               client_confirmed_at: text(dp.client_confirmed_at),
               arrival_response_kind: text(dp.arrival_response_kind),
               arrival_confirmed_at: text(dp.arrival_confirmed_at),
+            }
+            : null;
+        })(),
+      }
+      : {}),
+    ...(ctx.closeoutsByJob
+      ? {
+        closeout: (() => {
+          const c = ctx.closeoutsByJob!.get(id);
+          return c
+            ? {
+              crew_completed_at: text(c.crew_completed_at),
+              crew_completed_by_name: text(c.crew_completed_by_name),
+              completion_photo_count: Number(c.completion_photo_count || 0),
+              client_notice_sent_at: text(c.client_notice_sent_at),
+              client_response_kind: text(c.client_response_kind),
+              client_rating: c.client_rating != null ? Number(c.client_rating) : null,
+              client_responded_at: text(c.client_responded_at),
+              client_response_note: text(c.client_response_note),
+              operator_qa_status: String(c.operator_qa_status || "pending"),
+              operator_qa_by_name: text(c.operator_qa_by_name),
+              operator_qa_at: text(c.operator_qa_at),
+              final_invoice_status: String(c.final_invoice_status || "pending"),
+              trade_pay_released_at: text(c.trade_pay_released_at),
             }
             : null;
         })(),
@@ -1777,6 +1802,7 @@ export type DispatchBoardExtras = {
   suggestions?: ReadResult<any>;
   siteChecks?: ReadResult<any>;
   deliveryPlans?: ReadResult<any>;
+  closeouts?: ReadResult<any>;
 };
 
 // The reads only the v2 board makes, for the jobs the list read returned:
@@ -1805,7 +1831,7 @@ export async function loadDispatchBoardExtras(
     ids,
     "pipeline.dispatch_board",
   );
-  const [events, boxes, orders, sent, lines, siteChecks, deliveryPlans] = await Promise.all([
+  const [events, boxes, orders, sent, lines, siteChecks, deliveryPlans, closeouts] = await Promise.all([
     safeRead<DispatchBoardStageEvent>(() =>
       fetchAllRowsInChunks<DispatchBoardStageEvent>(
         ids,
@@ -1885,6 +1911,17 @@ export async function loadDispatchBoardExtras(
         "id",
       )
     ),
+    safeRead<any>(() =>
+      fetchAllRowsInChunks<any>(
+        ids,
+        (chunk) =>
+          client.from("job_closeouts")
+            .select("id, job_id, crew_completed_at, crew_completed_by_name, completion_photo_count, client_notice_sent_at, client_response_kind, client_rating, client_responded_at, client_response_note, operator_qa_status, operator_qa_by_name, operator_qa_at, final_invoice_status, trade_pay_released_at")
+            .in("job_id", chunk),
+        "pipeline.dispatch_board_closeouts",
+        "id",
+      )
+    ),
   ]);
   for (
     const [label, result] of [
@@ -1914,6 +1951,7 @@ export async function loadDispatchBoardExtras(
     suggestions: await suggestions,
     siteChecks,
     deliveryPlans,
+    closeouts,
   };
 }
 
@@ -2181,6 +2219,9 @@ export function applyDispatchBoard(
       : null,
     deliveryPlansByJob: extras.deliveryPlans && !extras.deliveryPlans.error
       ? new Map((extras.deliveryPlans.data || []).map((r: any) => [String(r.job_id), r]))
+      : null,
+    closeoutsByJob: extras.closeouts && !extras.closeouts.error
+      ? new Map((extras.closeouts.data || []).map((r: any) => [String(r.job_id), r]))
       : null,
   };
   const kept: any[] = [];
