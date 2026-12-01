@@ -164,6 +164,15 @@ CREATE UNIQUE INDEX IF NOT EXISTS trade_invoice_lines_site_check_once_idx
 -- 6. Enable supplier PDF capture on all active shared group mailboxes so supplier quotes,
 --    invoices, and delivery dockets sent to fencing@, patios@, ses@, finance@, approvals@
 --    are indexed and matched by Dispatch just like admin@.
+--    First relax monitored_mailboxes_user_rules so owner_privacy remains user-only while
+--    shared group mailboxes are allowed to file supplier PDFs.
+ALTER TABLE public.monitored_mailboxes
+  DROP CONSTRAINT IF EXISTS monitored_mailboxes_user_rules;
+
+ALTER TABLE public.monitored_mailboxes
+  ADD CONSTRAINT monitored_mailboxes_user_rules
+  CHECK (kind = 'user' OR NOT owner_privacy);
+
 UPDATE public.monitored_mailboxes
 SET files_supplier_pdfs = true,
     updated_at = now(),
