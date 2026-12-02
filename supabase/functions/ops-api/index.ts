@@ -10802,7 +10802,7 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
           client,
           url.searchParams.get('job_id') || '',
         )))
-      case 'list_suppliers': return json(await listSuppliers(client))
+      case 'list_suppliers': return json(await listSuppliers(client, url.searchParams))
       case 'list_users': return json(await listUsers(client))
       case 'ops_targets': return json(await opsTargets(client))
       case 'get_email_events': return json(await getEmailEvents(client, url.searchParams))
@@ -21558,6 +21558,18 @@ function emptyPipelineColumns(): Record<string, any[]> {
   }
 }
 
+export function parseBoundedListLimit(
+  params: URLSearchParams | undefined,
+  defaultLimit: number,
+  maxLimit: number,
+): number {
+  const raw = params?.get('limit')
+  if (raw === null || raw === undefined || raw.trim() === '') return defaultLimit
+  const parsed = Number.parseInt(raw, 10)
+  if (!Number.isFinite(parsed) || parsed < 1) return defaultLimit
+  return Math.min(parsed, maxLimit)
+}
+
 async function pipeline(
   client: any,
   params: URLSearchParams,
@@ -21566,6 +21578,8 @@ async function pipeline(
   const typeFilter = params.get('type')
   const statusFilter = params.get('status')
   const search = params.get('search') || ''
+  const hasExplicitLimit = Boolean(params.get('limit')?.trim())
+  const pipelineLimit = parseBoundedListLimit(params, 1000, 1000)
   // Opt-in fencing stage-truth diagnostic. Default path (flag absent) must
   // stay byte-identical: same selects, same enrichment, same row keys.
   const stageTruth = typeFilter === 'fencing' && isFencingStageTruthRequested(params)
@@ -21663,8 +21677,9 @@ async function pipeline(
       || (j.site_address || '').toLowerCase().includes(s)
       || (j.job_number || '').toLowerCase().includes(s)
   }
-  // The plain read stops at PostgREST's 1000-row ceiling (existing behaviour,
-  // left alone). The Dispatch list must show every job, so it pages.
+  // Plain reads apply an explicit bounded .limit() (default 1000, capped at 1000).
+  // When searching, scan up to the 1000-row cap before text filtering and slice
+  // to the requested limit afterwards. The Dispatch list pages all active jobs.
   const query = dispatchList
     ? _fetchAllRows<any>(buildJobsQuery, 'pipeline.dispatch_jobs', 'id').then(
       (data) => ({
@@ -21673,7 +21688,7 @@ async function pipeline(
       }),
       (error) => ({ data: null, error }),
     )
-    : buildJobsQuery()
+    : buildJobsQuery().limit(search ? 1000 : pipelineLimit)
 
   let malformedPricingQuery = applyJobFilters(client.from('jobs').select('id, pricing_json'))
     .eq('type', 'fencing')
@@ -22130,10 +22145,13 @@ async function pipeline(
       )
       : pipelineRow
   }).filter(isListedPipelineRow)
+  const boundedEnrichedRows = !dispatchList && search && hasExplicitLimit
+    ? enrichedRows.slice(0, pipelineLimit)
+    : enrichedRows
   // v2 board: keep the jobs on the view asked for, each with its `board`
   // object. The raw rows still carry the `ds_` aliases the rows above drop.
   const dispatchBoardResult = dispatchBoard && dispatchBoardExtrasRead
-    ? applyDispatchBoard(enrichedRows, new Map(jobs.map((j: any) => [String(j.id), j])), {
+    ? applyDispatchBoard(boundedEnrichedRows, new Map(jobs.map((j: any) => [String(j.id), j])), {
       request: dispatchBoard,
       today: dispatchBoardToday,
       now: new Date(),
@@ -22143,7 +22161,7 @@ async function pipeline(
       extras: await dispatchBoardExtrasRead,
     })
     : null
-  const enriched = dispatchBoardResult ? dispatchBoardResult.rows : enrichedRows
+  const enriched = dispatchBoardResult ? dispatchBoardResult.rows : boundedEnrichedRows
 
   // Cap 1A follow-up fix (2026-05-04): pre-allocate every active canonical
   // status as its own column key. The widened .in('status', [...]) filter
@@ -22793,16 +22811,18 @@ async function listQuotes(client: any, params: URLSearchParams) {
   return { quotes, total: quotes.length }
 }
 
-async function listPOs(client: any, params: URLSearchParams) {
+export async function listPOs(client: any, params: URLSearchParams) {
   const status = params.get('status')
   const jobId = params.get('job_id')
   const supplier = params.get('supplier')
+  const limit = parseBoundedListLimit(params, 200, 500)
 
   let query = client.from('purchase_orders')
     .select('*, jobs:job_id(job_number, client_name, type, status), communications:po_communications(id, direction, from_email, subject, created_at, communication_type)')
     .eq('org_id', DEFAULT_ORG_ID)
     .neq('status', 'deleted')
     .order('created_at', { ascending: false })
+    .limit(limit)
 
   if (status) query = query.eq('status', status)
   if (jobId) query = query.eq('job_id', jobId)
@@ -22829,12 +22849,14 @@ async function listPOs(client: any, params: URLSearchParams) {
 export async function listWorkOrders(client: any, params: URLSearchParams) {
   const status = params.get('status')
   const jobId = params.get('job_id') || params.get('jobId')
+  const limit = parseBoundedListLimit(params, 200, 500)
 
   let query = client.from('work_orders')
     .select('*')
     .neq('kind', 'job').neq('kind', 'additional')
     .neq('status', 'cancelled')
     .order('created_at', { ascending: false })
+    .limit(limit)
 
   // DEV-37: When filtering by job_id, skip org_id filter so WOs without org_id still appear.
   // When listing all, keep the org_id guard to scope results.
@@ -22859,13 +22881,15 @@ export async function listWorkOrders(client: any, params: URLSearchParams) {
   return { work_orders: rows.filter((row: any) => !hideRetiredCrewWorkOrder(row, true)) }
 }
 
-async function listSuppliers(client: any) {
+export async function listSuppliers(client: any, params?: URLSearchParams) {
+  const limit = parseBoundedListLimit(params, 200, 500)
   const { data, error } = await client
     .from('suppliers')
     .select('*')
     .eq('org_id', DEFAULT_ORG_ID)
     .eq('is_active', true)
     .order('name', { ascending: true })
+    .limit(limit)
 
   if (error) throw error
   return { suppliers: data || [] }
