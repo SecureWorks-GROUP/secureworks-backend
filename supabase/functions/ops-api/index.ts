@@ -20805,7 +20805,7 @@ export const tradeJobWorkOrderRedaction: TradeRedaction = {
 async function workOrderPackResponse(pack: WorkOrderPack, format: string | null): Promise<Response> {
   const pdf = await renderWorkOrderPack(pack)
   if (format === 'pdf') {
-    return new Response(pdf.bytes, {
+    return new Response(pdf.bytes as unknown as BodyInit, {
       status: 200,
       headers: {
         'Content-Type': 'application/pdf',
