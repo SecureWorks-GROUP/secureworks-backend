@@ -270,6 +270,7 @@ restoration_set_work_order        # probe=source-only
 add_job_work_order                # probe=source-only
 approve_additional_work_order     # probe=source-only
 job_work_orders                   # probe=source-only
+work_order_pack                   # probe=source-only
 restoration_render_report         # probe=source-only
 ensure_xero_tracking_option       # probe=source-only
 
@@ -280,6 +281,7 @@ trade_calendar            # probe=jwt-fail-closed
 my_jobs                   # probe=jwt-fail-closed
 my_work_orders            # probe=jwt-fail-closed
 my_job_work_order         # probe=jwt-fail-closed
+my_work_order_pack        # probe=jwt-fail-closed
 report_work_order_variation # probe=jwt-fail-closed
 submit_work_order_invoice # probe=jwt-fail-closed
 

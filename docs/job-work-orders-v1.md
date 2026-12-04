@@ -477,6 +477,14 @@ line allowlist (`TRADE_WO_SCOPE_ITEM_ALLOWLIST`) now also keeps `hours`,
 the lead trade included, ever sees a dollar amount, price, rate or allocation.
 Drafts and cancelled variations are never shown.
 
+The one place a trade reads its own agreed amount on a work order document is
+the work order pack (`my_work_order_pack`, owner 4 Dec 2026,
+`docs/work-order-pack-v1.md`), behind `trade_work_order_pack_v1`. It shows the
+same figures the invoice screen already gives that trade
+(`trade_invoice_job_modes`), for the same work orders and under the same tier
+rule, and never a customer price, a variation's customer price or another
+trade's named work order. `my_job_work_order` itself is unchanged.
+
 ### The customer invoice line
 
 `prepare_customer_variation_invoice_line` builds the customer's line from the
