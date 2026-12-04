@@ -284,7 +284,7 @@ Deno.test('complete submission claims, files private office-only draft, and bloc
   const claimDup = await claimScanJobDraftReportAction(client, { scan_job_id: SCAN_COMPLETE_ID })
   assertEquals(claimDup.status, 'already_drafted')
   assertEquals(claimDup.duplicate, true)
-  assertEquals((claimDup.existing_document as Record<string, unknown>).id, filed.document_id)
+  assertEquals(claimDup.existing_document?.id, filed.document_id)
 
   // 5. Duplicate file call for the same revision (3) creates zero duplicate rows/events
   const fileDup = await fileScanJobDraftReportAction(client, {
@@ -371,7 +371,7 @@ Deno.test('incomplete submission is classified honestly with missing_items and u
   // Linked incomplete submission still claims with honest missing_items
   const claimIncomplete = await claimScanJobDraftReportAction(client, { scan_job_id: SCAN_INCOMPLETE_ID })
   assertEquals(claimIncomplete.status, 'ready_to_render')
-  assertEquals((claimIncomplete.completeness as Record<string, unknown>).status, 'incomplete')
+  assertEquals(claimIncomplete.completeness.status, 'incomplete')
 
   // Capturing scan refuses unless allow_capturing: true
   state.scanJobs[SCAN_INCOMPLETE_ID].submission_state = 'capturing'
