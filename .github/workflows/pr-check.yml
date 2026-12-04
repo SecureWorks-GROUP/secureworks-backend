@@ -1124,6 +1124,12 @@ jobs:
           deno test --no-check --allow-read --allow-env \
             supabase/functions/ops-api/trade_client_signoff_wiring_test.ts
 
+      - name: Test SecureScan submission to private draft report actions
+        run: |
+          deno test --allow-read --allow-env \
+            supabase/functions/ops-api/securescan_actions_test.ts \
+            supabase/functions/ops-api/securescan_draft_report_test.ts
+
   # Cases share the ordered setup/migration stack, not preceding assertions.
   # Build that full stack in each disposable service; shard only case proofs.
   migration-contracts-plan:
