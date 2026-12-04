@@ -4,7 +4,6 @@ import {
   assertStringIncludes,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
-  ADMIN_LINE,
   type Deps,
   type FollowupRow,
   handleRequest,
@@ -161,7 +160,7 @@ Deno.test("live: thank-you goes from 772, booking text waits for OK, Khairo aler
       "Hi Sam, thanks for calling SecureWorks Fencing today. I'll text you shortly with a couple of times I can come out and measure up. Cheers, Khairo",
   });
   assertEquals(w.sms[1].contactId, "khairo_staff_1");
-  assertEquals(w.sms[1].fromNumber, ADMIN_LINE);
+  assertEquals(w.sms[1].fromNumber, KHAIRO_LINE);
   assertStringIncludes(w.sms[1].message, "ai-call-followup?review=tok_");
   assertStringIncludes(w.notes[0], "Booking text waiting for your OK");
   const row = [...w.rows.values()][0];

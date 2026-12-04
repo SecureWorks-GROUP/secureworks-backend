@@ -10,7 +10,7 @@ to read the call and draft Khairo's booking text around those times, and:
   mobile, it is Mon to Sat 8am to 6pm Perth, and nothing has been texted to
   the contact since the call;
 - holds the booking text for Khairo's OK: a GHL note on the contact and (when
-  `AI_CALL_FOLLOWUP_ALERT_CONTACT_ID` is set) a text to Khairo from 771, both
+  `AI_CALL_FOLLOWUP_ALERT_CONTACT_ID` is set) an approval text from 772, both
   with a one-time review link. The link shows the draft in an editable box and
   sends it once from 772 (Mon to Sat 8am to 6pm only), or skips it.
 

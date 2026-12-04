@@ -16,7 +16,7 @@
 //      mobile, it is 8am to 6pm Monday to Saturday in Perth, and nobody has
 //      texted the contact since the call. Otherwise held.
 //   5. The booking text always waits for Khairo: a GHL note on the contact and
-//      (when an alert contact is set) a text to Khairo, both with a one-time
+//      (when an alert contact is set) a text from 772, both with a one-time
 //      review link.
 //
 // GET ?review=<token>: the review page (draft in an editable box, Send / Skip).
@@ -45,7 +45,6 @@ import {
 import type { CallReading, ReadResult } from "./ai.ts";
 
 export const KHAIRO_LINE = "+61489267772";
-export const ADMIN_LINE = "+61489267771";
 export const DEFAULT_SCOPER_USER_ID = "RgDWTnYL6zL3eJA6nLht";
 const REVIEW_TTL_MS = 48 * 3_600_000;
 /** Only a call this recent is followed up (the webhook fires on transcript). */
@@ -229,7 +228,7 @@ export async function handleRequest(
   );
 }
 
-/** Text Khairo (the alert contact) from the admin line. Live mode only. */
+/** Text the alert contact from 772 (owner, 4 Dec 2026). Live mode only. */
 async function alertStaff(
   deps: Deps,
   mode: "draft" | "live",
@@ -240,7 +239,7 @@ async function alertStaff(
   const sent = await deps.sendSms({
     contactId: alertContact,
     message,
-    fromNumber: ADMIN_LINE,
+    fromNumber: KHAIRO_LINE,
   });
   return sent.ok;
 }
