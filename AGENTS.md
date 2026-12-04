@@ -4949,8 +4949,9 @@ sealed by `work_orders_additional_guard` and approved only through
 as a `work_order_amount_changes` row. Job-level money therefore stays one pot:
 never add an additional order's amount into a cap, room or pay check by hand,
 and never read `kind <> 'job'` as "crew" (read `kind = 'crew'`). The trade's
-card bills the first work order they have not billed (`pickTradeWorkOrder`),
-those named for the trade before the main one; the cap reads
+card bills every work order they have not billed in one line, added up
+(`openBillAmounts`; the first few in order alone are also accepted, listed in
+`work_order_amounts_ex`), those named for the trade before the main one; the cap reads
 `cap_work_order_id` / `cap_agreed_ex`, and on a job with an order named for a
 trade it also holds each named order for its trade (`ownWorkOrderRoomEx`:
 another trade never bills into it, and the shared part is drawn on once). The
