@@ -1401,3 +1401,5 @@ ops-api|supabase/migrations/20261119091700_cost_watchdog_trip_audit.sql|index|co
 ops-api|supabase/migrations/20261119091700_cost_watchdog_trip_audit.sql|index|cost_watchdog_trips_switch_tripped_at_idx
 ops-api|supabase/migrations/20261119091700_cost_watchdog_trip_audit.sql|function|cost_watchdog_switches
 ops-api|supabase/migrations/20261119091700_cost_watchdog_trip_audit.sql|function|director_cost_watchdog_tick
+ai-call-followup|supabase/migrations/20261204100000_ai_call_followups.sql|table|ai_call_followups
+ai-call-followup|supabase/migrations/20261204100000_ai_call_followups.sql|constraint|ai_call_followups_call_unique
