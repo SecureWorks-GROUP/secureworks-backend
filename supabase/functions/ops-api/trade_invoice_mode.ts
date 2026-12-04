@@ -385,7 +385,7 @@ export async function loadTradeInvoiceJobModes(
  *  additional order's own money, so it is left out here. Mutates the rows'
  *  agreed_labour_ex so every reader below sees one figure. Unreadable changes
  *  fail closed. */
-async function applyOfficeAmountChanges(client: any, rows: any[]): Promise<void> {
+export async function applyOfficeAmountChanges(client: any, rows: any[]): Promise<void> {
   const mains = rows.filter((r) => r?.kind === "job" && r?.id);
   if (mains.length === 0) return;
   const additionalChangeIds = new Set(

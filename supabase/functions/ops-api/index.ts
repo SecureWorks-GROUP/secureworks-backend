@@ -372,6 +372,8 @@ import {
   listJobWorkOrdersAction,
 } from './job_additional_work_orders.ts'
 import { RestorationWorkflowError } from './restoration_workflow.ts'
+import { readWorkOrderPack, renderWorkOrderPack, TRADE_WORK_ORDER_PACK_SWITCH } from './work_order_pack_store.ts'
+import { type WorkOrderPack, WorkOrderPackError } from './work_order_pack.ts'
 import { renderRestorationReportAction } from './restoration_report_store.ts'
 import {
   BUILDER_WORK_ORDER_VALUE_NOT_READ as _BUILDER_WORK_ORDER_VALUE_NOT_READ,
@@ -5477,6 +5479,10 @@ const OPS_API_PROFILE_SCOPED_JWT_ACTIONS = new Set([
   // invoice. Both run authTrade + assertAssignedOrMakesafeAccess in the route.
   'my_job_work_order',
   'report_work_order_variation',
+  // Work order pack (work_order_pack.ts): the trade's own approved work
+  // orders on one job as a PDF, behind trade_work_order_pack_v1. authTrade
+  // plus the invoice screen's tier rule run in the route.
+  'my_work_order_pack',
   'my_jobs',
   'trade_job_detail',
   'trade_quote_extract',
@@ -11275,6 +11281,26 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
           throw error
         }
       }
+      // Work order pack (docs/work-order-pack-v1.md): the office preview of one
+      // trade's approved work orders on one job as a PDF. Read only; stores
+      // and sends nothing. Office figures, so staff only, like job_work_orders.
+      case 'work_order_pack': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser) && authMode !== 'api_key') {
+          return json({ error: 'An authorised operator session is required.', code: 'operator_access_required' }, 403)
+        }
+        if (req.method !== 'GET') return json({ error: 'work_order_pack requires GET', code: 'method_not_allowed' }, 405)
+        try {
+          const pack = await readWorkOrderPack(client, {
+            jobId: url.searchParams.get('job_id') || '',
+            tradeId: url.searchParams.get('user_id') || '',
+            orgId: authMode === 'jwt' ? authUser?.orgId || null : null,
+          })
+          return await workOrderPackResponse(pack, url.searchParams.get('format'))
+        } catch (error) {
+          if (error instanceof WorkOrderPackError) return json({ error: error.message, code: error.code }, error.status)
+          throw error
+        }
+      }
       case 'restoration_set_work_order': {
         if (!_opsApiCallerIsStaffOperator(authMode, authUser) && authMode !== 'api_key') {
           return json({ error: 'An authorised operator session is required.', code: 'operator_access_required' }, 403)
@@ -14113,6 +14139,8 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       case 'my_job_work_order':
       case 'report_work_order_variation':
         return await handleTradeJobWorkOrderAction(req, client, action, body)
+      case 'my_work_order_pack':
+        return await handleTradeWorkOrderPackAction(req, client)
       case 'my_jobs':
       case 'trade_job_detail':
       case 'trade_quote_extract':
@@ -20769,6 +20797,65 @@ export const tradeJobWorkOrderRedaction: TradeRedaction = {
   scopeItems: (items) => redactTradeWorkOrderScopeItems(items) || [],
   text: (value, key) => sanitizeTradeAllocatedStringLeaf(value, key),
   scopeTextKey: (key) => TRADE_WO_SCOPE_ITEM_ALLOWLIST.has(key) && TRADE_SCOPE_NARRATIVE_TEXT_KEYS.has(key),
+}
+
+// The work order pack as a response: the PDF itself (format=pdf) or JSON with
+// the pack and the PDF as base64. Drawn from the records on every call, so it
+// always matches them; content_hash names the version.
+async function workOrderPackResponse(pack: WorkOrderPack, format: string | null): Promise<Response> {
+  const pdf = await renderWorkOrderPack(pack)
+  if (format === 'pdf') {
+    return new Response(pdf.bytes, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `inline; filename="${pdf.fileName.replace(/"/g, '')}"`,
+        'Cache-Control': 'no-store',
+        ...CORS,
+      },
+    })
+  }
+  return json({
+    schema: 'work-order-pack-response.v1',
+    pack,
+    issued_on: pdf.issuedOn,
+    file_name: pdf.fileName,
+    byte_length: pdf.bytes.length,
+    pdf_base64: bytesToBase64(pdf.bytes),
+  })
+}
+
+// The trade's own work order pack (owner, 4 Dec 2026). The figures are the
+// ones the invoice screen already gives this caller (trade_invoice_job_modes):
+// the same work orders (pickTradeWorkOrder's rule) and the same tier rule
+// (office, division manager of the job's vertical, or allocated). Never
+// another trade's named work order. Off until trade_work_order_pack_v1 is on.
+export async function handleTradeWorkOrderPackAction(req: Request, client: any): Promise<Response> {
+  if (req.method !== 'GET') return json({ error: 'my_work_order_pack requires GET', code: 'method_not_allowed' }, 405)
+  const tradeUser = await authTrade(req, client)
+  if (!(await readSwitch(client, TRADE_WORK_ORDER_PACK_SWITCH))) {
+    return json({ error: 'Work order PDFs are not switched on yet.', code: 'work_order_pack_off' }, 403)
+  }
+  const url = new URL(req.url)
+  const jobId = url.searchParams.get('job_id') || ''
+  if (!jobId) return json({ error: 'job_id required', code: 'job_id_required' }, 400)
+  const access: TradeJobAccessContext = { orgId: tradeUser.orgId, managedVerticals: tradeUser.managedVerticals }
+  let tier: TradeJobAccessTier
+  try {
+    tier = (await resolveTradeJobAccessTier(client, jobId, tradeUser.id, { isOffice: false, access })).tier
+  } catch {
+    return json({ error: 'Could not check your access to this job.', code: 'work_order_pack_unreadable' }, 503)
+  }
+  if (tier !== 'office' && tier !== 'division_manager' && tier !== 'allocated') {
+    return json({ error: 'You are not on this job.', code: 'not_allocated' }, 403)
+  }
+  try {
+    const pack = await readWorkOrderPack(client, { jobId, tradeId: tradeUser.id, orgId: tradeUser.orgId })
+    return await workOrderPackResponse(pack, url.searchParams.get('format'))
+  } catch (error) {
+    if (error instanceof WorkOrderPackError) return json({ error: error.message, code: error.code }, error.status)
+    throw error
+  }
 }
 
 // Trade doors for the job work order. Access is the ONE per-job tier decision
