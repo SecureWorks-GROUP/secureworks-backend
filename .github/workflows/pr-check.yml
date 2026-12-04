@@ -339,7 +339,9 @@ jobs:
         run: |
           deno test --allow-read --allow-env \
             supabase/functions/_shared/job_paid_closeout_test.ts \
+            supabase/functions/_shared/signature_media_guard_test.ts \
             supabase/functions/ops-api/job_closeout_test.ts \
+            supabase/functions/ops-api/job_waivers_test.ts \
             supabase/functions/ops-api/job_receipt_test.ts \
             supabase/functions/_shared/stage-gate/job-state-machine_test.ts \
             supabase/functions/_shared/stage-gate/engine_test.ts \

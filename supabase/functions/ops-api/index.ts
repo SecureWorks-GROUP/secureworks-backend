@@ -291,6 +291,11 @@ import { getEvidenceBody } from '../_shared/evidence/body_handler.ts'
 import { recordEvidence } from '../_shared/evidence/record_evidence.ts'
 import { isFlagOn } from '../_shared/evidence/feature_flag.ts'
 import { signatureMediaDeleteRefusal } from '../_shared/signature_media_guard.ts'
+import {
+  JobWaiverError,
+  listJobWaiversAction,
+  submitJobWaiverAction,
+} from './job_waivers.ts'
 import { resolveSmsFromNumber } from '../_shared/sms_from_number.ts'
 import { findLiveJobContactForGhlContact } from '../_shared/job_contact_membership.ts'
 import {
@@ -14160,6 +14165,8 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       case 'job_closeout_send_client_check':
       case 'job_closeout_pending_qa':
       case 'job_closeout_operator_qa':
+      case 'job_waivers':
+      case 'submit_job_waiver':
       case 'submit_trade_invoice':
       case 'my_trade_invoices':
       // Live trade-invoice detail + draft save — must be on this outer list so the
@@ -14589,6 +14596,41 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
               decision,
               note: typeof body?.note === 'string' ? body.note : null,
             }))
+          }
+          // On-site client waivers: linked straight to the job, filed into
+          // job_waivers + job_media + job_documents + job_events, never emailed.
+          case 'job_waivers': {
+            if (req.method !== 'GET') return json({ ok: false, error: 'job_waivers requires GET' }, 405)
+            const jobId = String(url.searchParams.get('job_id') || url.searchParams.get('jobId') || '').trim()
+            if (!jobId) return json({ ok: false, error: 'job_id required', code: 'invalid_job_id' }, 400)
+            await assertAssignedOrMakesafeAccess(client, jobId, tradeUser.id, isDispatcher, tradeJobAccess)
+            try {
+              return json(await listJobWaiversAction(client, jobId, tradeUser.orgId || DEFAULT_ORG_ID))
+            } catch (error) {
+              if (error instanceof JobWaiverError) {
+                return json({ ok: false, error: error.message, code: error.code }, error.status)
+              }
+              throw error
+            }
+          }
+          case 'submit_job_waiver': {
+            if (req.method !== 'POST') return json({ ok: false, error: 'submit_job_waiver requires POST' }, 405)
+            const jobId = String(body?.job_id || body?.jobId || '').trim()
+            if (!jobId) return json({ ok: false, error: 'job_id required', code: 'invalid_job_id' }, 400)
+            await assertAssignedOrMakesafeAccess(client, jobId, tradeUser.id, isDispatcher, tradeJobAccess)
+            try {
+              const actorName = await tradeDisplayName(client, tradeUser)
+              return json(await submitJobWaiverAction(client, body || {}, {
+                userId: tradeUser.id,
+                orgId: tradeUser.orgId || DEFAULT_ORG_ID,
+                name: actorName || tradeUser.email || 'SecureWorks Group Crew',
+              }))
+            } catch (error) {
+              if (error instanceof JobWaiverError) {
+                return json({ ok: false, error: error.message, code: error.code }, error.status)
+              }
+              throw error
+            }
           }
           case 'submit_trade_invoice': return json(await submitTradeInvoice(client, tradeUser.id, body))
           case 'my_trade_invoices': return json(await myTradeInvoices(client, tradeUser.id))
