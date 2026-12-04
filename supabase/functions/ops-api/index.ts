@@ -220,6 +220,8 @@ import {
 } from '../_shared/scope_freeze/quote_scope_revision_link.ts'
 import { approvedQuotePdf, markUnapprovedLegacySendSent, ownerPriceBeforeSend, quotePdfBase64, unapprovedSendKeyForQuickQuote } from '../_shared/scope_freeze/owner_price_approval.ts'
 import { releaseScopeJobDraftsOnAcceptance, releasesScopeDraftOnStatus } from '../_shared/scope_freeze/release_scope_job_drafts.ts'
+import { recordJobBudgetOnOfficeWin } from '../_shared/job_budget/record_job_budget.ts'
+import { patioOfficeWinRecordsBudget } from './job_budget_office_win.ts'
 import { readJobQuoteOptionRecords } from '../_shared/quote_options/taken_options.ts'
 import { buildMinimalReleaseManifest } from '../_shared/release_packet/build_minimal_manifest.ts'
 import type { CouncilStatus } from '../_shared/release_packet/manifest_types.ts'
@@ -41302,6 +41304,18 @@ export async function updateJobStatus(client: any, body: any) {
       releasesScopeDraftOnStatus(status, JOB_WORK_ORDER_OPEN_STATUSES))
   ) {
     await releaseScopeJobDraftsOnAcceptance(client, jId)
+  }
+
+  // Office win: a patio card the office moves past Quoted stores its job
+  // budget, which records the salesperson's commission (the rate the scope
+  // tool sealed, 8% of gross profit). Never blocks or undoes the move.
+  if (patioOfficeWinRecordsBudget(data?.type, status, JOB_WORK_ORDER_OPEN_STATUSES)) {
+    try {
+      const jb = await recordJobBudgetOnOfficeWin(client, jId)
+      console.log('[ops-api] job budget (office win)', JSON.stringify({ job_id: jId, result: jb }))
+    } catch (e) {
+      console.error('[ops-api] job budget (office win) failed (non-blocking):', (e as Error).message)
+    }
   }
 
   // ── M3d U2b: a transition INTO a terminal jobs.status closes the job's still-

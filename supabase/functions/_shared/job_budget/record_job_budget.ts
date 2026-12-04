@@ -19,7 +19,7 @@
 // accepted totals to the cent.
 
 import { jsonHash } from '../release_packet/canonicalize.ts'
-import { readAcceptedQuoteCostSource } from '../expected_costs/accepted_quote_cost_source.ts'
+import { acceptedRevisionForOrders, readAcceptedQuoteCostSource } from '../expected_costs/accepted_quote_cost_source.ts'
 import { fetchNamedAcceptedRevision } from '../expected_costs/expected_costs_freeze.ts'
 import { readTakenQuoteOptions } from '../quote_options/taken_options.ts'
 import { budgetWithOptions, checkBudget, dollars, moneyCents, type BudgetLine, type BudgetSummary } from './budget_v1.ts'
@@ -132,7 +132,54 @@ export async function recordJobBudgetOnAcceptance(client: any, jobId: string): P
     const rev = await fetchNamedAcceptedRevision(client, jobId, source.revision_id, job.data.accepted_at)
     if (!rev.ok) return { outcome: 'skipped', reason: 'revision_unreadable' }
     if (!rev.row) return { outcome: 'skipped', reason: 'revision_unavailable' }
-    const revisionId = rev.row.id
+    return await storeRevisionBudget(client, jobId, rev.row)
+  } catch {
+    return { outcome: 'skipped', reason: 'unexpected_error' }
+  }
+}
+
+/**
+ * The office win (owner, 4 Dec 2026). Most patio jobs are won when the office
+ * moves the card past Quoted, not by the customer pressing accept, so
+ * recordJobBudgetOnAcceptance never runs for them and no commission is
+ * recorded. This stores the budget of the revision the job's work order is
+ * sealed from, by the rule the work order release already uses
+ * (acceptedRevisionForOrders): the revision the acceptance chain names when
+ * there is one, else the job's scope draft set's revision. A job with no
+ * draft set, or an acceptance chain that cannot be proved, stores nothing.
+ * Same checks and store as the acceptance (steps 1 to 5); a repeat replays.
+ * Never throws, never blocks the status move; the caller logs the result.
+ */
+// deno-lint-ignore no-explicit-any
+export async function recordJobBudgetOnOfficeWin(client: any, jobId: string, nowIso?: string): Promise<RecordJobBudgetResult> {
+  try {
+    const source = await acceptedRevisionForOrders(client, jobId)
+    if (source.kind === 'unknown') return { outcome: 'skipped', reason: `source_unknown:${source.reason}` }
+    let revisionId: string | null = source.kind === 'bound' ? source.revision_id : null
+    if (!revisionId) {
+      const draft = await client.from('scope_job_draft_sets').select('scope_revision_id').eq('job_id', jobId).maybeSingle()
+      if (draft?.error) return { outcome: 'skipped', reason: 'draft_set_unreadable' }
+      revisionId = typeof draft?.data?.scope_revision_id === 'string' ? draft.data.scope_revision_id : null
+    }
+    if (!revisionId) return { outcome: 'skipped', reason: 'no_sealed_revision' }
+    const rev = await fetchNamedAcceptedRevision(client, jobId, revisionId, nowIso ?? new Date().toISOString())
+    if (!rev.ok) return { outcome: 'skipped', reason: 'revision_unreadable' }
+    if (!rev.row) return { outcome: 'skipped', reason: 'revision_unavailable' }
+    return await storeRevisionBudget(client, jobId, rev.row)
+  } catch {
+    return { outcome: 'skipped', reason: 'unexpected_error' }
+  }
+}
+
+type RevisionRow = { id: string; pricing_canonical_text: string; pricing_hash: string }
+
+/** Steps 1 to 5 for one frozen revision: re-hash, check, add taken options,
+ * store. Shared by the customer acceptance and the office win. */
+// deno-lint-ignore no-explicit-any
+async function storeRevisionBudget(client: any, jobId: string, row: RevisionRow): Promise<RecordJobBudgetResult> {
+  try {
+    const rev = { row }
+    const revisionId = row.id
 
     let pricing: unknown
     try {
