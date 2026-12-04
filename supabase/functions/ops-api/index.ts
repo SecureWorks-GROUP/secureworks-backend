@@ -61088,7 +61088,7 @@ async function withAgreedLabourForAllocatedJobsOnly(
     }
     out.push(tier === 'office' || tier === 'division_manager' || tier === 'allocated'
       ? job
-      : (({ cap_work_order_id: _capId, cap_agreed_ex: _capEx, work_orders: _orders, ...rest }) =>
+      : (({ cap_work_order_id: _capId, cap_agreed_ex: _capEx, work_orders: _orders, work_order_amounts_ex: _amounts, ...rest }) =>
         ({ ...rest, work_order_agreed_ex: null, job_work_order_id: null }))(job))
   }
   return out

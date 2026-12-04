@@ -16,7 +16,7 @@ import {
   parseScopeItems,
   pickTradeWorkOrder,
 } from "./job_additional_work_orders.ts";
-import { loadTradeInvoiceJobModes, TradeInvoiceModeReadError } from "./trade_invoice_mode.ts";
+import { loadTradeInvoiceJobModes, TradeInvoiceModeReadError, workOrderAmountRefusal } from "./trade_invoice_mode.ts";
 
 const ORG = "00000000-0000-0000-0000-000000000001";
 const JEAN = "44c1f557-f7b2-4f99-9b6b-d7a0f904a0f5";
@@ -320,4 +320,22 @@ Deno.test("pick: a larger named order billed first covers itself, never the olde
   // Equal amounts: the earliest approved is covered.
   const twin = pickTradeWorkOrder([{ ...extra, agreed_labour_ex: 80 }, main], JEAN, 80);
   assertEquals(twin.options.map((o) => [o.id, o.billed]), [[EXTRA, false], [MAIN, true]]);
+});
+
+Deno.test("loader: nothing billed yet, the card bills every open work order in one line (Butler: $88 + $46.40)", async () => {
+  const out = await load(fakeClient({ workOrders: WOS, lines: [] }), [RESTO]);
+  const resto = out.jobs[0] as any;
+  // Jean's own named order first, then the main one: one line for both.
+  assertEquals(resto.work_order_agreed_ex, 512);
+  assertEquals(resto.work_order_amounts_ex, [432, 512]);
+  assertEquals(resto.job_work_order_id, EXTRA);
+  // One line at the whole amount is accepted; so is the first order alone; nothing else.
+  const modes = new Map([[RESTO, resto]]);
+  assertEquals(workOrderAmountRefusal([{ jobId: RESTO, ref: "R", woAllocated: 512 }], modes), null);
+  assertEquals(workOrderAmountRefusal([{ jobId: RESTO, ref: "R", woAllocated: 432 }], modes), null);
+  assertEquals(workOrderAmountRefusal([{ jobId: RESTO, ref: "R", woAllocated: 80 }], modes)?.code, "work_order_amount_not_agreed");
+  // Once both are billed, both are covered.
+  const after = await load(fakeClient({ workOrders: WOS, lines: [{ ...inspectionLine, line_total_ex: 512 }] }), [RESTO]);
+  assertEquals((after.jobs[0] as any).work_orders.map((o: any) => o.billed), [true, true]);
+  assert(!("work_order_amounts_ex" in (after.jobs[0] as any)));
 });

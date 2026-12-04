@@ -93,6 +93,11 @@ export type TradeInvoiceJobMode = TradeInvoiceModeDecision & {
   // Every work order on the job this trade may bill, in order, with whether
   // what they billed already covers it. Only on a job with more than one.
   work_orders?: TradeWorkOrderOption[];
+  // Only when more than one of those is not billed yet: every amount the
+  // trade may bill on the job in one line, smallest first (the first open
+  // work order, the first two, ... all of them). work_order_agreed_ex is the
+  // last (all of them).
+  work_order_amounts_ex?: number[];
   // The cap's read only (includeAdditionalOrders): every approved additional
   // work order on the job, named for a trade or for nobody. Never on an
   // answer a trade reads: it carries other trades' amounts.
@@ -343,10 +348,15 @@ export async function loadTradeInvoiceJobModes(
       : null;
     // One work order (every job before 19 Nov 2026): exactly as before.
     const next = pick && pick.options.length > 1 ? pick.open : null;
+    // Owner, 4 Dec 2026: a trade bills every work order of theirs on the job
+    // that is not billed yet in one line (Jean on Butler: the main $88 and his
+    // own $46.40 as $134.40), the same set the work order PDF shows. Billing
+    // only the first ones, in order, is still accepted (openBillAmounts).
+    const amounts = next && pick ? openBillAmounts(pick.options) : null;
     out.push({
       job_id: id,
       ...mode,
-      work_order_agreed_ex: next ? next.agreed_ex : agreed ? agreed.agreed : null,
+      work_order_agreed_ex: amounts ? amounts[amounts.length - 1] : agreed ? agreed.agreed : null,
       job_work_order_id: next ? next.id : agreed ? agreed.id : null,
       ...(agreed && agreed.officeChange ? { work_order_office_change_ex: agreed.officeChange } : {}),
       // Only a job with more than one work order carries these, so every
@@ -356,6 +366,7 @@ export async function loadTradeInvoiceJobModes(
           cap_work_order_id: agreed!.id,
           cap_agreed_ex: agreed!.agreed,
           work_orders: pick.options,
+          ...(amounts && amounts.length > 1 ? { work_order_amounts_ex: amounts } : {}),
         }
         : {}),
       ...(input.includeAdditionalOrders && multiJobs.includes(id)
@@ -376,6 +387,20 @@ export async function loadTradeInvoiceJobModes(
     });
   }
   return { jobs: out, not_found: notFound };
+}
+
+/** Pure. The amounts a trade may bill on a job in one line: the open (not
+ *  billed) work orders in the order offered, the first, the first two, and
+ *  so on to all of them. Empty when nothing is open. */
+export function openBillAmounts(options: readonly TradeWorkOrderOption[]): number[] {
+  const out: number[] = [];
+  let total = 0;
+  for (const o of options) {
+    if (o.billed) continue;
+    total += Math.round(o.agreed_ex * 100);
+    out.push(total / 100);
+  }
+  return out;
 }
 
 /** A main job work order's agreed labour is its sealed amount plus every
@@ -518,7 +543,7 @@ function dollars(value: number): string {
  */
 export function workOrderAmountRefusal(
   lines: readonly WorkOrderAmountLine[],
-  modes: ReadonlyMap<string, Pick<TradeInvoiceJobMode, "work_order_agreed_ex">>,
+  modes: ReadonlyMap<string, Pick<TradeInvoiceJobMode, "work_order_agreed_ex" | "work_order_amounts_ex">>,
 ): WorkOrderAmountRefusal | null {
   const refused = new Map<string, WorkOrderAmountRefusal["jobs"][number]>();
   const seen = new Set<string>();
@@ -529,7 +554,8 @@ export function workOrderAmountRefusal(
     const billed = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
     const twice = seen.has(line.jobId);
     seen.add(line.jobId);
-    if (!twice && Number.isFinite(billed) && Math.abs(billed - agreed) <= 0.01) continue;
+    const allowed = modes.get(line.jobId)?.work_order_amounts_ex ?? [agreed];
+    if (!twice && Number.isFinite(billed) && allowed.some((a) => Math.abs(billed - a) <= 0.01)) continue;
     if (!refused.has(line.jobId)) {
       refused.set(line.jobId, {
         job: line.ref,
