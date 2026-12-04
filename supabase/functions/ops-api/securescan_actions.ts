@@ -104,6 +104,14 @@ export function stripInlinePhotoDataUrls(planRaw: unknown): Record<string, unkno
       markup[key] = asList(markup[key]).map(cleanEntry)
     }
   }
+  if (markup.brand && typeof markup.brand === 'object' && !Array.isArray(markup.brand)) {
+    const brand = { ...asObj(markup.brand) }
+    if (typeof brand.logo === 'string' && brand.logo.toLowerCase().startsWith('data:image/')) {
+      const ext = brand.logo.toLowerCase().startsWith('data:image/png') ? 'png' : 'jpg'
+      brand.logo = cleanText(brand.logoFile) || `photos/brand-logo.${ext}`
+    }
+    markup.brand = brand
+  }
   plan.markup = markup
   return plan
 }
@@ -119,6 +127,10 @@ export function summariseScanJobRow(row: Record<string, unknown>) {
   const removals = asList(markup.removals)
   const equipment = asList(markup.equipment)
   const notes = asList(markup.notes)
+  const affected = asList(markup.affected)
+  const visits = asList(markup.visits)
+  const photoMarkups = asList(markup.photoMarkups)
+  const reportFindings = asObj(asObj(markup.report).findings)
   const files = normaliseManifest(row.files)
   const moistureSolved = asObj(asObj(markup.moistureModel).solved)
   const totalAreaM2 = Math.round(
@@ -138,6 +150,7 @@ export function summariseScanJobRow(row: Record<string, unknown>) {
     revision: typeof row.revision === 'number' ? row.revision : 1,
     submission_state: cleanText(row.submission_state) || (cleanText(plan.submittedAt) ? 'submitted' : 'capturing'),
     submitted_at: cleanText(row.submitted_at) || cleanText(plan.submittedAt) || null,
+    submitted_revision: typeof row.submitted_revision === 'number' ? row.submitted_revision : null,
     updated_at: cleanText(row.updated_at) || null,
     created_at: cleanText(row.created_at) || null,
     scan_source: scanSource,
@@ -148,6 +161,10 @@ export function summariseScanJobRow(row: Record<string, unknown>) {
     source_count: sources.length,
     removal_count: removals.length,
     equipment_count: equipment.length,
+    affected_area_count: affected.length,
+    visit_count: visits.length,
+    photo_markup_count: photoMarkups.length,
+    has_report_findings: Object.keys(reportFindings).length > 0,
     voice_note_count: notes.length,
     photo_file_count: photoFiles.length,
     audio_file_count: audioFiles.length,
@@ -191,6 +208,44 @@ export function buildPhotoLabelMap(plan: Record<string, unknown>): Map<string, s
     const pf = cleanText(r.photoFile)
     if (pf) map.set(pf, label)
   }
+  for (const rem of asList(markup.removals)) {
+    const id = cleanText(rem.id)
+    const baseLabel = [cleanText(rem.material) || cleanText(rem.item), cleanText(rem.note) || cleanText(rem.label)]
+      .filter(Boolean).join(' · ') || 'Strip-out removal'
+    if (id) {
+      if (!map.has(`photos/${id}.jpg`)) map.set(`photos/${id}.jpg`, baseLabel)
+      if (!map.has(`photos/${id}-full.jpg`)) map.set(`photos/${id}-full.jpg`, baseLabel)
+    }
+    const pf = cleanText(rem.photoFile)
+    if (pf && !map.has(pf)) map.set(pf, baseLabel)
+    if (Array.isArray(rem.photos)) {
+      for (let i = 0; i < rem.photos.length; i++) {
+        const entry = rem.photos[i]
+        if (typeof entry === 'string') {
+          const p = cleanText(entry)
+          if (p && !p.toLowerCase().startsWith('data:') && !map.has(p)) map.set(p, baseLabel)
+        } else if (entry && typeof entry === 'object' && !Array.isArray(entry)) {
+          const po = asObj(entry)
+          const pLabel = cleanText(po.label) || cleanText(po.note) || baseLabel
+          const pPath = cleanText(po.photoFile) || (cleanText(po.photo).toLowerCase().startsWith('data:') ? '' : cleanText(po.photo))
+          if (pPath && !map.has(pPath)) map.set(pPath, pLabel)
+          if (id && !map.has(`photos/${id}-${i + 1}.jpg`)) map.set(`photos/${id}-${i + 1}.jpg`, pLabel)
+        }
+      }
+    }
+  }
+  for (const pm of asList(markup.photoMarkups)) {
+    const id = cleanText(pm.id)
+    const label = cleanText(pm.title) || cleanText(pm.label) || cleanText(pm.caption) || cleanText(pm.note) || 'Marked-up site photo'
+    if (id) {
+      if (!map.has(`photos/${id}.jpg`)) map.set(`photos/${id}.jpg`, label)
+      if (!map.has(`photos/${id}-full.jpg`)) map.set(`photos/${id}-full.jpg`, label)
+    }
+    const pf = cleanText(pm.photoFile)
+    if (pf && !map.has(pf)) map.set(pf, label)
+    const p = cleanText(pm.photo)
+    if (p && !p.toLowerCase().startsWith('data:') && !map.has(p)) map.set(p, label)
+  }
   return map
 }
 
@@ -204,7 +259,7 @@ export async function listScanJobsAction(client: any, params: URLSearchParams) {
 
   let q = client
     .from('scan_jobs')
-    .select('id, org_id, job_id, title, site_address, plan, files, revision, created_at, updated_at, deleted_at')
+    .select('id, org_id, job_id, title, site_address, plan, files, revision, submission_state, submitted_at, submitted_revision, created_at, updated_at, deleted_at')
     .is('deleted_at', null)
 
   if (jobId) q = q.eq('job_id', jobId)
@@ -235,7 +290,7 @@ export async function getScanJobDetailAction(client: any, params: URLSearchParam
 
   let q = client
     .from('scan_jobs')
-    .select('id, org_id, job_id, title, site_address, plan, files, revision, created_at, updated_at, deleted_at')
+    .select('id, org_id, job_id, title, site_address, plan, files, revision, submission_state, submitted_at, submitted_revision, created_at, updated_at, deleted_at')
     .is('deleted_at', null)
 
   if (scanJobId) {
@@ -285,6 +340,11 @@ export async function getScanJobDetailAction(client: any, params: URLSearchParam
     audio: cleanText(n.audio) || null,
   }))
 
+  const rawFindings = asObj(markup.report).findings
+  const reportFindings = rawFindings && typeof rawFindings === 'object' && !Array.isArray(rawFindings)
+    ? (rawFindings as Record<string, unknown>)
+    : null
+
   return {
     ok: true,
     summary,
@@ -297,6 +357,10 @@ export async function getScanJobDetailAction(client: any, params: URLSearchParam
     sources: asList(markup.sources),
     removals: asList(markup.removals),
     equipment: asList(markup.equipment),
+    affected: asList(markup.affected),
+    visits: asList(markup.visits),
+    photo_markups: asList(markup.photoMarkups),
+    report_findings: reportFindings,
     moisture_model: asObj(markup.moistureModel),
     plan,
     files: filesWithUrls,

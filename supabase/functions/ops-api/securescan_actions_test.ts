@@ -199,3 +199,92 @@ Deno.test('promoteScanPhotosAction promotes full-res photos once and skips alrea
     SecureScanActionError,
   )
 })
+
+Deno.test('V2 contract: strips brand.logo base64, selects submission lifecycle columns, surfaces V2 fields and labels removal/markup photos', async () => {
+  const selectColumns: string[] = []
+  const v2Row = {
+    ...SAMPLE_ROW,
+    submission_state: 'reviewed',
+    submitted_at: '2026-12-03T01:00:00Z',
+    submitted_revision: 3,
+    plan: {
+      ...SAMPLE_ROW.plan,
+      markup: {
+        ...SAMPLE_ROW.plan.markup,
+        brand: { name: 'SecureWorks Group', logo: 'data:image/png;base64,iVBORw0KGgo=' },
+        affected: [
+          { id: 'a1', label: 'Hallway wet zone', indicative: true, method: 'scrub', polygon: [[0, 0], [2, 0], [2, 1], [0, 1]] },
+        ],
+        visits: [
+          { id: 'v1', n: 1, type: 'initial', date: '2026-12-03' },
+          { id: 'v2', n: 2, type: 'monitoring', date: '2026-12-06' },
+        ],
+        removals: [
+          {
+            id: 'rm1',
+            material: 'plasterboard',
+            note: 'Laundry wall A',
+            photos: [{ photo: 'photos/rm1-1.jpg', label: 'Wet plasterboard strip-out' }],
+          },
+        ],
+        photoMarkups: [
+          { id: 'pm1', title: 'Vanity wall markup', photoFile: 'photos/pm1-full.jpg' },
+        ],
+        report: {
+          findings: {
+            cause: { title: 'Flexi hose under trough', status: 'confirmed', text: 'Confirmed leak.' },
+            found: [{ area: 'Laundry', text: 'Elevated reading behind trough', readings: '1 (57%)' }],
+          },
+        },
+      },
+    },
+    files: [
+      ...SAMPLE_ROW.files,
+      { path: 'photos/rm1-1.jpg', kind: 'photo', bytes: 24000, sha256: 'ddd', updated_at: '2026-12-03T01:05:00Z' },
+      { path: 'photos/pm1-full.jpg', kind: 'photo_full', bytes: 64000, sha256: 'eee', updated_at: '2026-12-03T01:06:00Z' },
+    ],
+  }
+
+  const cleaned = stripInlinePhotoDataUrls(v2Row.plan)
+  const cleanedBrand = (cleaned.markup as Record<string, unknown>).brand as Record<string, unknown>
+  assertEquals(cleanedBrand.logo, 'photos/brand-logo.png')
+
+  const fakeClient = {
+    from() {
+      const builder: any = {
+        select(cols: string) { selectColumns.push(cols); return builder },
+        is() { return builder },
+        eq() { return builder },
+        order() { return builder },
+        limit() { return Promise.resolve({ data: [v2Row], error: null }) },
+      }
+      return builder
+    },
+    storage: {
+      from() {
+        return {
+          createSignedUrl(path: string) {
+            return Promise.resolve({ data: { signedUrl: `https://signed.example/${path}` }, error: null })
+          },
+        }
+      },
+    },
+  }
+
+  const list = await listScanJobsAction(fakeClient, new URLSearchParams({ job_id: JOB_ID }))
+  assertEquals(list.scan_jobs[0].submission_state, 'reviewed')
+  assertEquals(list.scan_jobs[0].submitted_revision, 3)
+  assertEquals(list.scan_jobs[0].affected_area_count, 1)
+  assertEquals(list.scan_jobs[0].visit_count, 2)
+  assertEquals(list.scan_jobs[0].photo_markup_count, 1)
+  assertEquals(list.scan_jobs[0].has_report_findings, true)
+
+  const detail = await getScanJobDetailAction(fakeClient, new URLSearchParams({ job_id: JOB_ID }))
+  assertEquals(detail.affected.length, 1)
+  assertEquals(detail.visits.length, 2)
+  assertEquals(detail.photo_markups.length, 1)
+  assertEquals(Boolean(detail.report_findings), true)
+  assertEquals(detail.files.find((f) => f.path === 'photos/rm1-1.jpg')?.label, 'Wet plasterboard strip-out')
+  assertEquals(detail.files.find((f) => f.path === 'photos/pm1-full.jpg')?.label, 'Vanity wall markup')
+  assertEquals(selectColumns.every((c) => c.includes('submission_state') && c.includes('submitted_revision')), true)
+})
