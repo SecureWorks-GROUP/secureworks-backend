@@ -63,6 +63,26 @@ Deno.test("restoration scope: a request for a quote is assess and quote, with th
   });
 });
 
+Deno.test("restoration scope: 'attend to quote', 'report/quote' and works held back are assess and quote", () => {
+  // MLR-41563 (Gwelup), read as do and charge before 5 Dec 2026.
+  assertEquals(
+    readRestorationScope(
+      "Allocation Work Order MLR-41563PO-66000 Restoration Restoration Please attend to quote structural drying to the downstairs front bedroom - damage to walls, carpet and skirting. Do not complete any invasive works on site as policy coverage still to be confirmed. DAL: $1000",
+    ),
+    { mode: "assess_and_quote", authority_limit_ex_gst: 1000, equipment_day_cap: null },
+  );
+  assertEquals(readRestorationScope("Please attend to assess moisture in the hallway. Please provide report/quote. DAL: $1000").mode, "assess_and_quote");
+  assertEquals(readRestorationScope("Inspect/quote the laundry walls.").mode, "assess_and_quote");
+  assertEquals(readRestorationScope("Do not carry out any works until cover is confirmed.").mode, "assess_and_quote");
+  // MLR-41649 (Butler) asks for the works to be done: still do and charge.
+  assertEquals(
+    readRestorationScope(
+      "Please attend to assess and carry out the necessary restoration works to mitigate any ongoing damage. Kindly provide moisture readings, recommendations, and a restoration report following your assessment. DAL IS $2500",
+    ).mode,
+    "do_and_charge",
+  );
+});
+
 Deno.test("restoration scope: an instruction to do the work is do and charge", () => {
   assertEquals(readRestorationScope(DO_AND_CHARGE_SCOPE), {
     mode: "do_and_charge",

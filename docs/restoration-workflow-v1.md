@@ -22,6 +22,9 @@ Code: `supabase/functions/ops-api/restoration_workflow.ts` (rules, pure),
 
 The mode is read off the work order's own scope (`readRestorationScope`): a
 request for a quote is `assess_and_quote`, anything else is `do_and_charge`.
+"Attend to quote", "report/quote" and a builder holding the works back ("do
+not complete any invasive works") count as a request for a quote (5 Dec 2026,
+MLR-41563 had been read as do and charge).
 A person can correct it with `restoration_set_plan`. The same read picks up the
 builder's **authority limit** for the initial attendance (ML Builders write it
 as "DAL ... $1k") and a cap on hired equipment days when the scope states one.
@@ -54,6 +57,12 @@ column its current attendance has earned.
   needs `revise_approved: true`, and the earlier approval keeps standing until
   the builder approves the new revision.
 - Saving renders the quote PDF on our letterhead and files it on the job.
+- A `labour` line prints as one lump sum (qty 1, "lump sum", its amount) and
+  never shows the hours or the rate (owner's rule: a restoration quote shows
+  no hours, trades or hourly rate). Store the strip-out labour as `labour`,
+  unit `hr`, the estimated hours at $120, so an approved quote can still
+  become the invoice through the hand-off below, which needs a labour line at
+  one hourly rate (`restorationQuoteLineCells`, 5 Dec 2026).
 - `restoration_mark_quote_sent` records that a person sent it. **This system
   does not send the quote.** The sealed release graph is the only builder pack
   transport and it has no quote route. A person emails the PDF (reply on the

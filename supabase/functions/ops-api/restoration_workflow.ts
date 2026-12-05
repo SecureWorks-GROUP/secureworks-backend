@@ -186,8 +186,12 @@ function finiteNumber(value: unknown): number | null {
 // The builder asks us to price further works: "provide a quote for structural
 // drying", "inspect and quote", "report and quote". A scope that only says
 // what to do (remove the cabinetry, dry the carpets) is do and charge.
+// "Please attend to quote structural drying" (MLR-41563) and "report/quote"
+// ask for a quote too, and so does a builder holding back the works ("do not
+// complete any invasive works on site as policy coverage still to be
+// confirmed"): nothing may be done until they say yes.
 const QUOTE_REQUEST_RE =
-  /\b(?:provide|submit|supply|send|forward|prepare|issue)\b[^.\n]{0,60}\bquot(?:e|ation)\b|\bquot(?:e|ation)\s+(?:for|to)\b|\b(?:inspect|assess|report)\s+(?:and|&)\s+(?:provide\s+(?:a\s+)?)?quot(?:e|ation)\b|\bquot(?:e|ation)\s+(?:is\s+)?required\b/i;
+  /\b(?:provide|submit|supply|send|forward|prepare|issue)\b[^.\n]{0,60}\bquot(?:e|ation)\b|\bquot(?:e|ation)\s+(?:for|to)\b|\b(?:inspect|assess|report)\s*(?:and|&|\/)\s*(?:provide\s+(?:a\s+)?)?quot(?:e|ation)\b|\bquot(?:e|ation)\s+(?:is\s+)?required\b|\battend\s+(?:site\s+)?(?:to|and)\s+quote\b|\bdo\s+not\s+(?:complete|carry\s+out|commence|start|undertake)\s+any\s+(?:invasive\s+)?works\b/i;
 
 // "DAL (designated authority limit) - $1k for initial attendance",
 // "The delegated DAL limit for this claim is $1000."
