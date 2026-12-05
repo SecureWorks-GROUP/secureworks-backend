@@ -22,6 +22,7 @@ import {
   formatAud,
   formatQuoteDate,
   renderRestorationQuotePdf,
+  restorationQuoteLineCells,
   restorationQuoteFileName,
   restorationQuoteHeaderRows,
 } from "./restoration_quote_render.ts";
@@ -627,6 +628,19 @@ Deno.test("restoration quote PDF: file name, header rows and money are plain and
   const rendered = await renderRestorationQuotePdf(input);
   assertEquals(new TextDecoder().decode(rendered.bytes.slice(0, 5)), "%PDF-");
   assertEquals(rendered.fileName, "Restoration Quote - SWMS-261999-Q1 - MLR-40001.pdf");
+});
+
+Deno.test("restoration quote PDF: labour prints as one lump sum, never hours or a rate", () => {
+  // Priced inside at 3.5 hours x $120 so the invoice can follow the quote.
+  assertEquals(
+    restorationQuoteLineCells({ kind: "labour", quantity: 3.5, unit: "hr", unit_price_ex_gst: 120, line_total_ex_gst: 420 }),
+    { qty: "1", unit: "lump sum", rate: "$420.00", amount: "$420.00" },
+  );
+  // Equipment and every other line print as stored.
+  assertEquals(
+    restorationQuoteLineCells({ kind: "equipment", quantity: 10, unit: "unit-day", unit_price_ex_gst: 27, line_total_ex_gst: 270 }),
+    { qty: "10", unit: "unit-day", rate: "$27.00", amount: "$270.00" },
+  );
 });
 
 Deno.test("restoration doors: staff or the ops key; the routine reads only; trades and the agent key never", async () => {

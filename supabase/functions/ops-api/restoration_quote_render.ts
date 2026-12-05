@@ -122,6 +122,36 @@ export function restorationQuoteHeaderRows(
   return rows;
 }
 
+/**
+ * Pure. How one line reads in the price table. Labour is priced inside the
+ * quote at an hourly rate (so an approved quote can become the invoice, which
+ * needs the hours and one rate), but the builder sees it as one lump sum: the
+ * owner's rule is that a restoration quote never shows hours, trades or an
+ * hourly rate. Every other line prints as stored.
+ */
+export function restorationQuoteLineCells(line: {
+  kind?: string | null;
+  quantity: number;
+  unit?: string | null;
+  unit_price_ex_gst: number;
+  line_total_ex_gst: number;
+}): { qty: string; unit: string; rate: string; amount: string } {
+  if (line.kind === "labour") {
+    return {
+      qty: "1",
+      unit: "lump sum",
+      rate: formatAud(line.line_total_ex_gst),
+      amount: formatAud(line.line_total_ex_gst),
+    };
+  }
+  return {
+    qty: formatQuantity(line.quantity),
+    unit: sanitiseText(line.unit || ""),
+    rate: formatAud(line.unit_price_ex_gst),
+    amount: formatAud(line.line_total_ex_gst),
+  };
+}
+
 export const RESTORATION_QUOTE_TERMS: readonly string[] = [
   "All amounts are in Australian dollars. GST is shown separately.",
   "Works start once this quote is approved in writing or by an updated purchase order.",
@@ -191,14 +221,17 @@ export async function renderRestorationQuotePdf(
   ];
   const rows: TableCell[][] = [
     head,
-    ...quote.lines.map((line, i) => [
-      { text: String(i + 1) },
-      { text: sanitiseText(line.description) },
-      { text: formatQuantity(line.quantity), align: "right" as const },
-      { text: sanitiseText(line.unit || "") },
-      { text: formatAud(line.unit_price_ex_gst), align: "right" as const },
-      { text: formatAud(line.line_total_ex_gst), align: "right" as const },
-    ]),
+    ...quote.lines.map((line, i) => {
+      const cells = restorationQuoteLineCells(line);
+      return [
+        { text: String(i + 1) },
+        { text: sanitiseText(line.description) },
+        { text: cells.qty, align: "right" as const },
+        { text: cells.unit },
+        { text: cells.rate, align: "right" as const },
+        { text: cells.amount, align: "right" as const },
+      ];
+    }),
   ];
   const totalsW = [42, 28];
   const totals: TableCell[][] = [
