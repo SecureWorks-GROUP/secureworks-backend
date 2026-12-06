@@ -538,7 +538,8 @@ jobs:
             supabase/functions/ops-api/restoration_work_order_test.ts \
             supabase/functions/ops-api/ses_owner_directed_approval_test.ts \
             supabase/functions/ops-api/makesafe_pdf_declared_type_test.ts \
-            supabase/functions/ops-api/makesafe_intake_gate_test.ts
+            supabase/functions/ops-api/makesafe_intake_gate_test.ts \
+            supabase/functions/ops-api/securescan_actions_test.ts
 
       # Trade App access tiers, including ruling 17: an allocated trade's
       # trade_labour_budget carries hours only, never a budget, rate, cost or
