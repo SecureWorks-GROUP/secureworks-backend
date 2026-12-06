@@ -204,7 +204,7 @@ export async function listScanJobsAction(client: any, params: URLSearchParams) {
 
   let q = client
     .from('scan_jobs')
-    .select('id, org_id, job_id, title, site_address, plan, files, revision, created_at, updated_at, deleted_at')
+    .select('id, org_id, job_id, title, site_address, plan, files, revision, submission_state, submitted_at, submitted_revision, created_at, updated_at, deleted_at')
     .is('deleted_at', null)
 
   if (jobId) q = q.eq('job_id', jobId)
@@ -235,7 +235,7 @@ export async function getScanJobDetailAction(client: any, params: URLSearchParam
 
   let q = client
     .from('scan_jobs')
-    .select('id, org_id, job_id, title, site_address, plan, files, revision, created_at, updated_at, deleted_at')
+    .select('id, org_id, job_id, title, site_address, plan, files, revision, submission_state, submitted_at, submitted_revision, created_at, updated_at, deleted_at')
     .is('deleted_at', null)
 
   if (scanJobId) {

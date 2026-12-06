@@ -1330,6 +1330,11 @@ import {
   SecureScanActionError,
 } from './securescan_actions.ts'
 import {
+  claimScanJobDraftReportAction,
+  fileScanJobDraftReportAction,
+  listPendingScanSubmissionsAction,
+} from './securescan_draft_report.ts'
+import {
   sendMailerOpsVisibilityAction,
   isMailerOpsRouteKind,
   type MailerOpsRouteKind,
@@ -11348,8 +11353,11 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       }
       case 'scan_jobs_for_job':
       case 'scan_job_detail':
-      case 'scan_job_promote_photos': {
-        const scanRead = action === 'scan_jobs_for_job' || action === 'scan_job_detail'
+      case 'scan_job_promote_photos':
+      case 'scan_job_submissions_pending':
+      case 'scan_job_claim_draft_report':
+      case 'scan_job_file_draft_report': {
+        const scanRead = action === 'scan_jobs_for_job' || action === 'scan_job_detail' || action === 'scan_job_submissions_pending'
         if (
           !_opsApiCallerIsStaffOperator(authMode, authUser) &&
           !(scanRead && authMode === 'routine')
@@ -11362,6 +11370,15 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
           }
           if (action === 'scan_job_detail') {
             return json(await getScanJobDetailAction(client, url.searchParams))
+          }
+          if (action === 'scan_job_submissions_pending') {
+            return json(await listPendingScanSubmissionsAction(client, url.searchParams))
+          }
+          if (action === 'scan_job_claim_draft_report') {
+            return json(await claimScanJobDraftReportAction(client, body || {}))
+          }
+          if (action === 'scan_job_file_draft_report') {
+            return json(await fileScanJobDraftReportAction(client, body || {}))
           }
           return json(await promoteScanPhotosAction(client, body || {}, {
             bindCycle: bindMakesafeMediaToCurrentCycle,
