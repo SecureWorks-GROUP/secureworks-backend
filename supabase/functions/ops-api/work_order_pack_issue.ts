@@ -158,6 +158,10 @@ export async function issueWorkOrderPack(
   client: any,
   issue: { id: string; job_id: string; work_order_id: string; org_id?: string | null },
   deps: WorkOrderPackIssueDeps,
+  // Trades whose pack this run already drew, keyed job:trade. A pack is the
+  // trade's whole job, so one draw serves every approval on the job for that
+  // trade; a different trade's approval still draws its own.
+  drawn: Map<string, TradeOutcome> = new Map(),
 ): Promise<{ status: "filed" | "skipped" | "failed"; trades: TradeOutcome[]; code?: string }> {
   const { data: wo, error: woError } = await client.from("work_orders")
     .select("id, job_id, kind, status, assigned_user_id")
@@ -175,12 +179,21 @@ export async function issueWorkOrderPack(
 
   const out: TradeOutcome[] = [];
   for (const tradeId of trades) {
+    const key = `${wo.job_id}:${tradeId}`;
+    const prior = drawn.get(key);
+    if (prior && prior.state !== "failed") {
+      out.push(prior);
+      continue;
+    }
+    let outcome: TradeOutcome;
     try {
-      out.push(await fileTradePack(client, String(wo.job_id), tradeId, issue.org_id ?? null, deps));
+      outcome = await fileTradePack(client, String(wo.job_id), tradeId, issue.org_id ?? null, deps);
     } catch (error: any) {
       console.error("[ops-api] work order pack on issue failed", issue.id, tradeId, error?.message || error);
-      out.push({ trade_id: tradeId, state: "failed", code: "render_failed" });
+      outcome = { trade_id: tradeId, state: "failed", code: "render_failed" };
     }
+    drawn.set(key, outcome);
+    out.push(outcome);
   }
   const status = out.some((t) => t.state === "failed")
     ? "failed"
@@ -211,7 +224,7 @@ export async function drainWorkOrderPackIssues(
 
   const results: Array<Record<string, unknown>> = [];
   // Several approvals on one job in one run draw each trade's pack once.
-  const doneJobs = new Map<string, { status: string; trades: TradeOutcome[] }>();
+  const drawn = new Map<string, TradeOutcome>();
   for (const row of queued || []) {
     // Claim: compare and set on the status read, so two drains never share a row.
     const { data: claimed } = await client.from("work_order_pack_issues")
@@ -221,16 +234,10 @@ export async function drainWorkOrderPackIssues(
     if (!claimed) continue;
 
     let outcome: { status: string; trades: TradeOutcome[]; code?: string };
-    const shared = doneJobs.get(String(row.job_id));
-    if (shared && shared.status !== "failed") {
-      outcome = { ...shared, code: "same_run_as_job" };
-    } else {
-      try {
-        outcome = await issueWorkOrderPack(client, row, deps);
-      } catch (e: any) {
-        outcome = { status: "failed", trades: [], code: String(e?.message || e).slice(0, 200) };
-      }
-      doneJobs.set(String(row.job_id), outcome);
+    try {
+      outcome = await issueWorkOrderPack(client, row, deps, drawn);
+    } catch (e: any) {
+      outcome = { status: "failed", trades: [], code: String(e?.message || e).slice(0, 200) };
     }
     const attempts = (Number(row.attempts) || 0) + 1;
     const finalStatus = outcome.status === "failed" && attempts < WORK_ORDER_PACK_MAX_ATTEMPTS ? "queued" : outcome.status;
