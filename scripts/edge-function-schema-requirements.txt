@@ -1403,3 +1403,6 @@ ops-api|supabase/migrations/20261119091700_cost_watchdog_trip_audit.sql|function
 ops-api|supabase/migrations/20261119091700_cost_watchdog_trip_audit.sql|function|director_cost_watchdog_tick
 ai-call-followup|supabase/migrations/20261204100000_ai_call_followups.sql|table|ai_call_followups
 ai-call-followup|supabase/migrations/20261204100000_ai_call_followups.sql|constraint|ai_call_followups_call_unique
+ops-api|supabase/migrations/20261207150000_work_order_classification.sql|column|work_orders.classification
+ops-api|supabase/migrations/20261207150000_work_order_classification.sql|table|work_order_pack_issues
+ops-api|supabase/migrations/20261207150000_work_order_classification.sql|function|work_order_classification_for_job

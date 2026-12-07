@@ -232,6 +232,8 @@ const CRON_ACTIONS = [
   { action: "makesafe_status_shadow_refresh", method: "POST" },
   // GET so the test never runs a scan: reaching the 405 proves the server caller.
   { action: "dispatch_v2_replies_scan", method: "GET" },
+  // GET so the test never draws a PDF: reaching the 405 proves the server caller.
+  { action: "work_order_pack_drain", method: "GET" },
 ];
 
 Deno.test("the timed jobs' service-role bearer reaches each action as the server", async () => {
@@ -252,7 +254,8 @@ Deno.test("the timed jobs' service-role bearer reaches each action as the server
       opts.action === "auto_issue_job_work_orders" ||
       opts.action === "job_auto_start_sweep" ||
       opts.action === "job_schedule_reminder_sweep" ||
-      opts.action === "dispatch_v2_replies_scan"
+      opts.action === "dispatch_v2_replies_scan" ||
+      opts.action === "work_order_pack_drain"
     ) {
       assertEquals(cron.status, 405);
     } else {

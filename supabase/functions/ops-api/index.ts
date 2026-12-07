@@ -371,8 +371,9 @@ import {
   approveAdditionalWorkOrderAction,
   listJobWorkOrdersAction,
 } from './job_additional_work_orders.ts'
-import { RestorationWorkflowError } from './restoration_workflow.ts'
+import { RestorationWorkflowError, restorationScopeText } from './restoration_workflow.ts'
 import { readWorkOrderPack, renderWorkOrderPack, TRADE_WORK_ORDER_PACK_SWITCH } from './work_order_pack_store.ts'
+import { drainWorkOrderPackIssues } from './work_order_pack_issue.ts'
 import { type WorkOrderPack, WorkOrderPackError } from './work_order_pack.ts'
 import { renderRestorationReportAction } from './restoration_report_store.ts'
 import {
@@ -5813,6 +5814,7 @@ export const OPS_API_CRON_SERVICE_ROLE_CLAIM_ACTIONS: ReadonlySet<string> = new 
   'makesafe_story_recompute', // trigger_makesafe_story_recompute (sw_service_key())
   'makesafe_status_shadow_refresh', // trigger_makesafe_status_shadow_refresh (sw_service_key())
   'dispatch_v2_replies_scan', // trigger_dispatch_v2_replies_scan, cron dispatch-v2-replies-scan (sw_service_key())
+  'work_order_pack_drain', // trigger_work_order_pack_drain, cron work-order-pack-drain (sw_service_key())
 ])
 
 // The supplier reply scan, as cron dispatch-v2-replies-scan runs it: the scan
@@ -11300,6 +11302,20 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
           if (error instanceof WorkOrderPackError) return json({ error: error.message, code: error.code }, error.status)
           throw error
         }
+      }
+      // The work order PDF on issue (work_order_pack_issue.ts;
+      // docs/work-orders-unified-v1.md): draws and files the pack for each
+      // approval queued in work_order_pack_issues. Server key only (cron
+      // work-order-pack-drain), POST only. Sends nothing.
+      case 'work_order_pack_drain': {
+        if (!(authMode === 'api_key' && serverSecretPresented)) {
+          return json({ error: 'Server key required.', code: 'server_only' }, 403)
+        }
+        if (req.method !== 'POST') return json({ error: 'work_order_pack_drain requires POST', code: 'method_not_allowed' }, 405)
+        return json(await drainWorkOrderPackIssues(client, {
+          persistPdf: persistMakesafeDocumentPdfBytes,
+          readSwitch: (name: string) => readSwitch(client, name),
+        }, { limit: Number(body?.limit) || undefined }))
       }
       case 'restoration_set_work_order': {
         if (!_opsApiCallerIsStaffOperator(authMode, authUser) && authMode !== 'api_key') {
@@ -24904,6 +24920,7 @@ async function autoAllocateRestorationIntake(
     builderPoNumber?: string | null
     clientName?: string | null
     clientPhone?: string | null
+    scopeText?: string | null
   } = {},
 ): Promise<void> {
   if (!job?.id) return
@@ -24936,6 +24953,7 @@ async function autoAllocateRestorationIntake(
     builderPoNumber: details.builderPoNumber ?? null,
     clientName: details.clientName ?? job.client_name ?? null,
     clientPhone: details.clientPhone ?? null,
+    scopeText: details.scopeText ?? null,
   }, crew, {
     sendSms: (phone, message, recipient) =>
       sendSmsViaGhlWithReceipt(phone, message, undefined, recipient),
@@ -25442,6 +25460,9 @@ async function createMakesafeJob(
           builderPoNumber: builder_po_number || null,
           clientName: client_name || null,
           clientPhone: mobile || phone || null,
+          // The builder's scope decides whether the first visit is an
+          // inspection with its own work order (restoration_intake_inspection.ts).
+          scopeText: restorationScopeText(job, { special_instructions: reviewedSpecialInstructions }),
         })
       } else {
         await autoAllocateMakesafeIntakeToHugo(client, job)

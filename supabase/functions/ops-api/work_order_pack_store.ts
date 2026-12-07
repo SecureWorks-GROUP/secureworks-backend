@@ -22,7 +22,7 @@ export const TRADE_WORK_ORDER_PACK_SWITCH = "trade_work_order_pack_v1";
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 const PACK_WORK_ORDER_COLUMNS =
-  "id, job_id, kind, status, wo_number, title, agreed_labour_ex, scope_items, special_instructions, scheduled_date, assigned_user_id, approved_at, amount_change_id";
+  "id, job_id, kind, status, wo_number, title, agreed_labour_ex, scope_items, special_instructions, scheduled_date, assigned_user_id, approved_at, amount_change_id, classification";
 
 function unreadable(what: string): WorkOrderPackError {
   return new WorkOrderPackError("work_order_pack_unreadable", `Could not read ${what}. Nothing was drawn.`, 503);
@@ -38,7 +38,7 @@ export async function readWorkOrderPack(
   if (!UUID_RE.test(tradeId)) throw new WorkOrderPackError("user_id_invalid", "user_id must be the trade's user UUID.", 400);
 
   const { data: job, error: jobError } = await client.from("jobs")
-    .select("id, org_id, job_number, site_address")
+    .select("id, org_id, job_number, site_address, type, metadata")
     .eq("id", jobId).maybeSingle();
   if (jobError) throw unreadable("the job");
   if (!job || (args.orgId && String(job.org_id) !== String(args.orgId))) {
@@ -68,8 +68,15 @@ export async function readWorkOrderPack(
   }
 
   return await buildWorkOrderPack({
-    job: { id: String(job.id), job_number: String(job.job_number || ""), site_address: job.site_address ?? null },
+    job: {
+      id: String(job.id),
+      job_number: String(job.job_number || ""),
+      site_address: job.site_address ?? null,
+      type: job.type ?? null,
+      metadata: job.metadata ?? null,
+    },
     builder_reference: details.data?.external_ref ?? null,
+    builder_po: typeof job.metadata?.builder_po_number === "string" ? job.metadata.builder_po_number : null,
     trade: { id: tradeId, name: trade.data.name ?? null },
     rows: rows as WorkOrderPackRow[],
   });
