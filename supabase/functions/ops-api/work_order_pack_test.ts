@@ -143,3 +143,56 @@ Deno.test("file name and Perth day", () => {
   assertEquals(workOrderPackFileName({ job_number: "SWRESTO-261800", trade_name: "Jean Crous" }), "Work Order - SWRESTO-261800 - Jean-Crous.pdf");
   assertEquals(perthDay(new Date("2026-12-04T17:30:00Z")), "2026-12-05");
 });
+
+Deno.test("pack: classification comes from the main work order, builder numbers only on builder work", async () => {
+  const input: WorkOrderPackInput = {
+    job: {
+      id: "84c9c517-207e-4b7f-9e8a-455d55b8849d",
+      job_number: "SWRESTO-261800",
+      site_address: "6 Chipping Cres, Butler",
+      type: "makesafe",
+      metadata: { makesafe_job_family: "restoration" },
+    },
+    builder_reference: "MLR-41649",
+    builder_po: "PO-65390",
+    trade: { id: JEAN, name: "Jean Crous" },
+    rows: [main(), extra({ classification: "insurance_repair" })],
+  };
+  const pack = await buildWorkOrderPack(input);
+  assertEquals([pack.classification, pack.classification_label, pack.builder_po], ["restoration", "Restoration", "PO-65390"]);
+  assertEquals(pack.work_orders.map((o) => o.classification), ["restoration", "insurance_repair"]);
+  const fence = await buildWorkOrderPack({ ...input, job: { ...input.job, type: "fencing", metadata: {} } });
+  assertEquals([fence.classification, fence.builder_po], ["fencing", null]);
+});
+
+Deno.test("pack: a work order the office set to nothing is not printed", async () => {
+  const pack = await buildWorkOrderPack({
+    job: { id: "j", job_number: "SWRESTO-261806", site_address: null },
+    builder_reference: null,
+    trade: { id: JEAN, name: "Jean Crous" },
+    rows: [main({ agreed_labour_ex: 0 }), extra()],
+  });
+  assertEquals(pack.work_orders.map((o) => o.wo_number), ["WO-SWRESTO-261800-2"]);
+  const err = await assertRejects(
+    () =>
+      buildWorkOrderPack({
+        job: { id: "j", job_number: "SWRESTO-261806", site_address: null },
+        builder_reference: null,
+        trade: { id: JEAN, name: "Jean Crous" },
+        rows: [main({ agreed_labour_ex: "0.00" })],
+      }),
+    WorkOrderPackError,
+  );
+  assertEquals(err.code, "no_approved_work_order");
+});
+
+Deno.test("pack: make-safe item and details lines are printed, not dropped", async () => {
+  const pack = await buildWorkOrderPack({
+    job: { id: "j", job_number: "SWMS-261200", site_address: null, type: "makesafe", metadata: {} },
+    builder_reference: null,
+    trade: { id: JEAN, name: "Jean Crous" },
+    rows: [main({ scope_items: [{ item: "Tarp roof", details: "Rear bedroom" }] })],
+  });
+  assertEquals(pack.work_orders[0].lines.map((l) => l.description), ["Tarp roof - Rear bedroom"]);
+  assertEquals(pack.classification, "makesafe");
+});

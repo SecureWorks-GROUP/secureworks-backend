@@ -25,6 +25,13 @@
 //   asked for, so it always matches them; content_hash names that version.
 
 import { MONEY_IN_TEXT, namedWorkOrderTrade } from "./job_additional_work_orders.ts";
+import {
+  BUILDER_CLASSIFICATIONS,
+  normaliseScopeLine,
+  resolveWorkOrderClassification,
+  type WorkOrderClassification,
+  workOrderClassificationLabel,
+} from "./work_order_classification.ts";
 
 export const WORK_ORDER_PACK_SCHEMA = "work-order-pack.v1" as const;
 
@@ -47,11 +54,19 @@ export type WorkOrderPackRow = {
   scheduled_date?: string | null;
   assigned_user_id?: string | null;
   approved_at?: string | null;
+  classification?: string | null;
 };
 
 export type WorkOrderPackInput = {
-  job: { id: string; job_number: string; site_address: string | null };
+  job: {
+    id: string;
+    job_number: string;
+    site_address: string | null;
+    type?: string | null;
+    metadata?: unknown;
+  };
   builder_reference: string | null;
+  builder_po?: string | null;
   trade: { id: string; name: string | null };
   rows: readonly WorkOrderPackRow[];
 };
@@ -70,6 +85,7 @@ export type WorkOrderPackOrder = {
   main: boolean;
   approved_at: string | null;
   scheduled_date: string | null;
+  classification: WorkOrderClassification;
   lines: WorkOrderPackLine[];
   instructions: string | null;
   hours: number | null;
@@ -81,7 +97,10 @@ export type WorkOrderPack = {
   job_id: string;
   job_number: string;
   site_address: string | null;
+  classification: WorkOrderClassification;
+  classification_label: string;
   builder_reference: string | null;
+  builder_po: string | null;
   trade_id: string;
   trade_name: string | null;
   work_orders: WorkOrderPackOrder[];
@@ -131,18 +150,16 @@ function packLines(value: unknown, where: string): WorkOrderPackLine[] {
   if (!Array.isArray(value)) return [];
   const out: WorkOrderPackLine[] = [];
   for (const raw of value) {
-    if (!raw || typeof raw !== "object") continue;
-    const item = raw as Record<string, unknown>;
-    const description = text(item.description);
-    if (!description) continue;
-    refuseMoney(description, `A scope line on ${where}`);
-    const unit = text(item.unit) || null;
-    if (unit) refuseMoney(unit, `A scope line's unit on ${where}`);
+    // One scope line shape for every door (work_order_classification.ts).
+    const line = normaliseScopeLine(raw);
+    if (!line) continue;
+    refuseMoney(line.description, `A scope line on ${where}`);
+    if (line.unit) refuseMoney(line.unit, `A scope line's unit on ${where}`);
     out.push({
-      description,
-      hours: lineHours(item),
-      qty: num(item.quantity ?? item.qty),
-      unit,
+      description: line.description,
+      hours: line.hours,
+      qty: line.quantity,
+      unit: line.unit,
     });
   }
   return out;
@@ -200,7 +217,10 @@ export async function buildWorkOrderPack(input: WorkOrderPackInput): Promise<Wor
   const jobNumber = text(input.job?.job_number);
   if (!input.job?.id || !jobNumber) throw new WorkOrderPackError("job_not_found", "Job not found.", 404);
 
-  const chosen = packWorkOrders(input.rows || [], tradeId);
+  // A work order the office set to nothing (an amount change to $0) is
+  // withdrawn: it is not printed, so nobody reads it as work to bill.
+  const chosen = packWorkOrders(input.rows || [], tradeId)
+    .filter((r) => num(r.agreed_labour_ex) !== 0);
   if (chosen.length === 0) {
     throw new WorkOrderPackError(
       "no_approved_work_order",
@@ -209,6 +229,7 @@ export async function buildWorkOrderPack(input: WorkOrderPackInput): Promise<Wor
     );
   }
 
+  const jobClassification = resolveWorkOrderClassification(null, input.job);
   const orders: WorkOrderPackOrder[] = chosen.map((r) => {
     const where = r.wo_number || "the work order";
     const agreed = num(r.agreed_labour_ex);
@@ -230,6 +251,7 @@ export async function buildWorkOrderPack(input: WorkOrderPackInput): Promise<Wor
       wo_number: r.wo_number ?? null,
       label: title || (main ? "Main work order" : "Additional work order"),
       main,
+      classification: resolveWorkOrderClassification(r.classification, input.job),
       approved_at: r.approved_at ?? null,
       scheduled_date: r.scheduled_date ?? null,
       lines,
@@ -239,12 +261,18 @@ export async function buildWorkOrderPack(input: WorkOrderPackInput): Promise<Wor
     };
   });
 
+  // The pack's classification is its main work order's, else the first's.
+  const classification = (orders.find((o) => o.main) || orders[0])?.classification || jobClassification;
+  const builderWork = BUILDER_CLASSIFICATIONS.has(classification);
   const body = {
     schema: WORK_ORDER_PACK_SCHEMA,
     job_id: String(input.job.id),
     job_number: jobNumber,
     site_address: text(input.job.site_address) || null,
+    classification,
+    classification_label: workOrderClassificationLabel(classification),
     builder_reference: text(input.builder_reference) || null,
+    builder_po: builderWork ? text(input.builder_po) || null : null,
     trade_id: tradeId,
     trade_name: text(input.trade.name) || null,
     work_orders: orders,

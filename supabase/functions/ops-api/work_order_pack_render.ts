@@ -9,6 +9,7 @@
 import { REPORT_PAGE, ReportCanvas, type TableCell } from "./report_design.ts";
 import { formatAud, formatQuoteDate, sanitiseText } from "./restoration_quote_render.ts";
 import type { WorkOrderPack, WorkOrderPackOrder } from "./work_order_pack.ts";
+import { workOrderClassificationLabel } from "./work_order_classification.ts";
 
 export const WORK_ORDER_PACK_TITLE = "Work Order";
 
@@ -48,8 +49,12 @@ export const WORK_ORDER_PACK_HOW_TO_INVOICE: readonly string[] = [
   "If the work changed on site, report a variation in the app before you invoice. Do not change the amount yourself.",
 ];
 
-function orderHeading(o: WorkOrderPackOrder): string {
-  return sanitiseText([o.wo_number, o.label].filter(Boolean).join("  |  "));
+function orderHeading(o: WorkOrderPackOrder, packClassification: string): string {
+  // A work order of another kind than the pack's says so in its heading.
+  const kind = o.classification && o.classification !== packClassification
+    ? workOrderClassificationLabel(o.classification)
+    : "";
+  return sanitiseText([o.wo_number, o.label, kind].filter(Boolean).join("  |  "));
 }
 
 export async function renderWorkOrderPackPdf(
@@ -75,10 +80,14 @@ export async function renderWorkOrderPackPdf(
   canvas.section("Job details", 30);
   const facts = [
     { label: "Job number", value: pack.job_number },
+    { label: "Work type", value: pack.classification_label || "-" },
     { label: "Trade", value: pack.trade_name || "-" },
     { label: "Site address", value: pack.site_address || "-", wide: true },
   ];
+  // Builder and insurance work (classification): the builder's own numbers,
+  // so the trade can quote them on site and on the report.
   if (pack.builder_reference) facts.push({ label: "Builder reference", value: pack.builder_reference, wide: false });
+  if (pack.builder_po) facts.push({ label: "Builder purchase order", value: pack.builder_po, wide: false });
   facts.push({ label: "Issued", value: issued, wide: false });
   canvas.facts(facts.map((f) => ({ ...f, value: sanitiseText(f.value) || "-" })), 4);
 
@@ -103,7 +112,7 @@ export async function renderWorkOrderPackPdf(
       { text: formatAud(order.agreed_ex), bold: true, align: "right" },
     ]);
     canvas.section(
-      orderHeading(order),
+      orderHeading(order, pack.classification),
       Math.min(canvas.tableHeight(widths, rows) + 10, 60),
       order.scheduled_date ? `Scheduled ${formatQuoteDate(order.scheduled_date)}` : undefined,
     );
