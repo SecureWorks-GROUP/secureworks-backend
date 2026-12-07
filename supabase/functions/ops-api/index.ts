@@ -359,6 +359,7 @@ import {
   restorationBoardAction,
   setRestorationStageAction,
 } from './restoration_stage_store.ts'
+import { restorationProgressClaimAction } from './restoration_setup_visit_store.ts'
 import { setRestorationWorkOrderAction } from './restoration_work_order.ts'
 import {
   RESTORATION_INTAKE_ASSIGNMENT_NOTE,
@@ -11330,6 +11331,7 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       case 'restoration_record_quote_decision':
       case 'restoration_board':
       case 'restoration_render_report':
+      case 'restoration_progress_claim':
       case 'restoration_set_stage': {
         const restorationRead = action === 'restoration_plan' || action === 'restoration_board'
         if (
@@ -27522,6 +27524,13 @@ export async function dispatchRestorationAction(
         return json(result)
       }
       case 'restoration_set_stage': return json(await setRestorationStageAction(client, body, caller))
+      // The setup visit's progress claim (docs/restoration-setup-visit-v1.md).
+      // dry_run is the default; a live call records the visit, price-free, and
+      // moves the card to Works. It never touches Xero or sends anything.
+      case 'restoration_progress_claim':
+        return json(await restorationProgressClaimAction(client, body, caller, {
+          advanceStage: (jobId, label) => advanceRestorationStageAfter(client, jobId, 'setup_visit_done', label),
+        }))
       // The job's restoration report PDF (docs/restoration-board-v1.md,
       // "Report"). dry_run is the default and writes nothing; a live call files
       // the PDF as the job's makesafe_report document through the one attach

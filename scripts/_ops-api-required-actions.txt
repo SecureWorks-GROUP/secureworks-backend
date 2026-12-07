@@ -272,6 +272,7 @@ approve_additional_work_order     # probe=source-only
 job_work_orders                   # probe=source-only
 work_order_pack                   # probe=source-only
 restoration_render_report         # probe=source-only
+restoration_progress_claim        # probe=source-only
 ensure_xero_tracking_option       # probe=source-only
 
 # ── Trade authenticated surface ──

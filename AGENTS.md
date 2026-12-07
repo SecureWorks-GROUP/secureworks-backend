@@ -1715,6 +1715,15 @@ actions `restoration_*`. What must not regress:
   pair, see "The Curated Renderer Pin"). Contract: `docs/restoration-board-v1.md`,
   "Report"; tests: `restoration_report_render_test.ts`.
 
+- **Setup visit and progress claim** (owner, 7 Dec 2026): the trade records the
+  setup visit in SecureScan (`scan_jobs.plan`, `markup.setup`);
+  `restoration_progress_claim` (`restoration_setup_visit*.ts`) reads it with the
+  APPROVED quote and claims the set-up and done strip-out now, lists hire and
+  later visits at $0. Its grouping rule is the editor's `setupClaimGroup`:
+  change both together. Dry run by default; live writes only a price-free
+  `metadata.restoration_setup`, one job event and the Works stage. Contract:
+  `docs/restoration-setup-visit-v1.md`.
+
 Tests: `restoration_intake_test.ts`, `restoration_workflow_test.ts`,
 `restoration_workflow_store_test.ts`, the SWRESTO cases in
 `makesafe_intake_auto_allocate_test.ts`.

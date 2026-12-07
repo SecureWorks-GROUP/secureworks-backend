@@ -290,6 +290,7 @@ export function restorationStageRefusal(
 export type RestorationStageTrigger =
   | "quote_sent"
   | "quote_approved"
+  | "setup_visit_done"
   | "invoice_sent";
 
 /**
@@ -303,7 +304,7 @@ export function restorationAutoAdvanceTarget(
 ): RestorationStage | null {
   let target: RestorationStage | null = null;
   if (trigger === "quote_sent") target = "quote_with_builder";
-  if (trigger === "quote_approved") target = "works";
+  if (trigger === "quote_approved" || trigger === "setup_visit_done") target = "works";
   if (trigger === "invoice_sent") {
     // An assessment fee sent while the quote is still with the builder (or
     // being written) does not move the card past the quote.
