@@ -704,3 +704,59 @@ Deno.test("restoration quote document: it can never be switched on for trades", 
   await assertRejects(() => _toggleDocumentVisibilityForTest(broken, { document_id: quoteDocumentId, visible_to_trades: true }));
   assertEquals(store.job_documents[0].visible_to_trades, false);
 });
+
+Deno.test("restoration setup visit: the progress claim reads the approved quote and the scan, and a live call writes no money", async () => {
+  const { restorationProgressClaimAction } = await import("./restoration_setup_visit_store.ts");
+  const store = baseStore();
+  const client = makeFakeClient(store);
+  const setupPlan = {
+    markup: {
+      visits: [{ id: "v1", n: 1, type: "initial" }, { id: "v2", n: 2, type: "setup", date: "2026-11-14" }],
+      equipment: [
+        { id: "e1", type: "dehumidifier", pos: [1, 1], placed: "v2", wasPlanned: true, photos: [{ visit: "v2", photo: "photos/e1.jpg" }] },
+      ],
+      removals: [{ id: "r1", status: "done" }],
+      setup: {
+        visit: "v2",
+        arrival: [{ id: "a1", photo: "photos/a1.jpg" }],
+        signoff: { method: "phone", name: "Jordan Example" },
+      },
+    },
+  };
+  store.scan_jobs = [{ id: "77777777-7777-4777-8777-777777777777", job_id: RESTORATION_JOB, plan: setupPlan, deleted_at: null, updated_at: tick() }];
+
+  // No approved quote yet: refused by name.
+  assertEquals(await refusal(restorationProgressClaimAction(client, { job_id: RESTORATION_JOB }, STAFF)), ["quote_not_approved", 409]);
+
+  await saveRestorationQuoteAction(client, { job_id: RESTORATION_JOB, lines: DRYING_LINES }, STAFF, deps());
+  await markRestorationQuoteSentAction(client, { job_id: RESTORATION_JOB, revision: 1 }, STAFF, deps());
+  await decideRestorationQuoteAction(client, {
+    job_id: RESTORATION_JOB, revision: 1, decision: "approved", decided_by: "Builder Coordinator", evidence_kind: "email", evidence_ref: "Re: MLR-40001 quote, 13 Nov 2026",
+  }, STAFF, deps());
+
+  // Dry run by default: the claim, and nothing written.
+  const before = JSON.stringify(store);
+  const dry = await restorationProgressClaimAction(client, { job_id: RESTORATION_JOB }, STAFF) as any;
+  assertEquals(JSON.stringify(store), before);
+  assertEquals(dry.dry_run, true);
+  assertEquals(dry.progress_claim.claimed_now_ex_gst, 780); // strip-out labour + tipping
+  assertEquals(dry.progress_claim.hire_not_claimed_ex_gst, 900);
+  assertEquals(dry.ready, false); // the trade has not tapped Finish yet
+  assertEquals(await refusal(restorationProgressClaimAction(client, { job_id: RESTORATION_JOB, dry_run: false }, STAFF)), ["setup_visit_incomplete", 409]);
+
+  setupPlan.markup.setup = { ...setupPlan.markup.setup, completedAt: "2026-11-14T05:00:00Z" } as any;
+  const moved: string[] = [];
+  const live = await restorationProgressClaimAction(client, { job_id: RESTORATION_JOB, dry_run: false }, STAFF, {
+    advanceStage: (jobId) => { moved.push(jobId); return Promise.resolve({ moved: true, stage: "works" }); },
+  }) as any;
+  assertEquals(live.recorded, true);
+  assertEquals(moved, [RESTORATION_JOB]);
+  const job = store.jobs.find((row) => row.id === RESTORATION_JOB)!;
+  assertEquals(job.metadata.restoration_setup.in_place, 1);
+  assert(!/_ex_gst|price|"total|amount/i.test(JSON.stringify(job.metadata.restoration_setup)));
+  const event = store.job_events.at(-1)!;
+  assertEquals(event.event_type, "restoration_setup_visit_recorded");
+  assert(!/_ex_gst|price|"total|amount/i.test(JSON.stringify(event.detail_json)));
+  // The quote is untouched.
+  assertEquals(job.metadata.restoration.quotes.length, 1);
+});

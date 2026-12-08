@@ -118,7 +118,7 @@ export function isRestorationCard(job: any): boolean {
   }) === "restoration";
 }
 
-interface LoadedRestorationJob {
+export interface LoadedRestorationJob {
   job: any;
   detail: any | null;
   scopeText: string;
@@ -228,7 +228,7 @@ async function withFiledQuoteContent(
   return { ...metadata, restoration: { ...record(stored), quotes: merged } };
 }
 
-async function loadRestorationJob(
+export async function loadRestorationJob(
   client: any,
   selector: { job_id?: unknown; job_number?: unknown },
   caller: RestorationCaller,
@@ -389,7 +389,7 @@ function builderPurchaseOrder(job: any): string | null {
   return text(metadata.builder_po_number) || text(metadata.builder_po) || null;
 }
 
-function builderReference(job: any, detail: any): string | null {
+export function builderReference(job: any, detail: any): string | null {
   const metadata = record(job.metadata);
   // The detail row's external_ref is the builder's own job reference (MLR-41228);
   // builder_claim_ref can hold only the PO digits on an MLR- card, so it is the
