@@ -1,5 +1,5 @@
 import { assertEquals } from "https://deno.land/std@0.224.0/assert/mod.ts";
-import { drainWorkOrderPackIssues, workOrderPackTrades } from "./work_order_pack_issue.ts";
+import { drainWorkOrderPackIssues, issueWorkOrderPack, workOrderPackTrades } from "./work_order_pack_issue.ts";
 
 const JEAN = "44c1f557-f7b2-4f99-9b6b-d7a0f904a0f5";
 const RUAN = "6b4a7ad8-698b-4838-9507-d39a6c6cb129";
@@ -79,4 +79,43 @@ Deno.test("pack on issue: a work order no longer approved is skipped and recorde
   assertEquals(out.results[0].code, "not_approved");
   assertEquals(updates[0].status, "claimed");
   assertEquals(updates[1].status, "skipped");
+});
+
+Deno.test("pack on issue: one draw per job and trade, never another trade's result", async () => {
+  // deno-lint-ignore no-explicit-any
+  const clientFor = (assigned: string): any => {
+    const chain = (table: string): any => {
+      const c: any = {};
+      for (const k of ["select", "eq", "or", "order", "limit", "in", "is"]) c[k] = () => c;
+      c.then = (ok: (v: unknown) => unknown) =>
+        Promise.resolve(
+          table === "job_assignments"
+            ? { data: [{ user_id: JEAN, status: "scheduled" }, { user_id: RUAN, status: "scheduled" }], error: null }
+            : table === "users"
+            ? { data: users, error: null }
+            : { data: null, error: { message: "pack read not stubbed" } },
+        ).then(ok);
+      c.maybeSingle = () =>
+        Promise.resolve(
+          table === "work_orders"
+            ? { data: { id: "w", job_id: "j1", kind: "additional", status: "approved", assigned_user_id: assigned }, error: null }
+            : { data: null, error: { message: "pack read not stubbed" } },
+        );
+      return c;
+    };
+    return { from: chain };
+  };
+  const deps = { persistPdf: () => Promise.reject(new Error("never")), readSwitch: () => Promise.resolve(true) };
+  const ruanFiled = { trade_id: RUAN, state: "filed" as const, document_id: "d-ruan", content_hash: "sha256:r" };
+  const drawn = new Map([[`j1:${RUAN}`, ruanFiled]]);
+
+  const ruan = await issueWorkOrderPack(clientFor(RUAN), { id: "q1", job_id: "j1", work_order_id: "w" }, deps, drawn);
+  assertEquals(ruan.status, "filed");
+  assertEquals(ruan.trades, [ruanFiled]);
+
+  // Jean's own order on the same job is drawn for Jean, not copied from Ruan's.
+  const jean = await issueWorkOrderPack(clientFor(JEAN), { id: "q2", job_id: "j1", work_order_id: "w" }, deps, drawn);
+  assertEquals(jean.trades.length, 1);
+  assertEquals(jean.trades[0].trade_id, JEAN);
+  assertEquals(jean.trades[0].state === "filed", false);
 });
