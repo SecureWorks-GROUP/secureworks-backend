@@ -182,15 +182,22 @@ Deno.test("restoration: one row whose lines name parts prints each visit as a pa
   assertEquals(refused, "money_in_text");
 });
 
-Deno.test("restoration: work the trade already invoiced is earlier work, outside this work order's total", async () => {
+Deno.test("restoration: one running document, already-invoiced parts kept in it and marked", async () => {
   const { packParts, packInvoicedOrders, packAllocated } = await import("./work_order_pack_render.ts");
   const pack = await buildWorkOrderPack({
     job, builder_reference: "MLR-41563", trade: { id: JEAN, name: "Jean Crous" }, rows, report, invoiced_ex: 88,
   });
   assertEquals(packInvoicedOrders(pack).map((o) => o.wo_number), ["WO-SWRESTO-261784"]);
-  assertEquals(packParts(pack).map((p) => [p.n, p.hours, p.amount_ex]), [[1, 6, 268.8], [2, 2, 89.6]]);
+  assertEquals(packParts(pack).map((p) => [p.n, p.hours, p.amount_ex, p.invoiced]), [
+    [1, 2, 88, true],
+    [2, 6, 268.8, false],
+    [3, 2, 89.6, false],
+  ]);
   assertEquals(packAllocated(pack), { hours: 8, ex: 358.4 });
-  assertEquals(packSummaryLine(pack), "This work order, in 2 parts, 8 hours: $358.40 ex GST, super included.");
+  assertEquals(
+    packSummaryLine(pack),
+    "This work order, in 3 parts, 10 hours: $446.40 ex GST, super included. Already invoiced: $88.00. Still to bill: $358.40.",
+  );
   const none = await buildWorkOrderPack({ job, builder_reference: "MLR-41563", trade: { id: JEAN, name: "Jean Crous" }, rows, report });
   assert(none.content_hash !== pack.content_hash, "what is invoiced is in the version");
   const pdf = await renderWorkOrderPackPdf(pack, { issuedOn: "2026-12-09", reportAttached: true });

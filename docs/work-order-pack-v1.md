@@ -25,12 +25,15 @@ WO-SWRESTO-261800-2 $46.40 (1 hour) = 3 hours, $134.40 ex GST, super included.
 
 Every part shows its own hours and amount. A row split into parts shares its
 amount out by each part's hours (cents to the last part); only a part with no
-hours makes the amount print once, on the last part. Work order amounts the
-trade has already invoiced on the job (non-draft, non-rejected `work order`
-lines, applied in order) are earlier work: they print in their own section,
-"Earlier work on this job, already invoiced", outside the parts and outside
-"This work order"'s total, so the headline is what is allocated now. Billing is
-unchanged: the Trade app bills the open work orders, which is that total.
+hours makes the amount print once, on the last part. The pack is one running
+document: right under the headline, "Work order lines, as added" lists every
+part in approval order with the day it was added, its hours and amount, whether
+it is Invoiced or To bill, and a running total, then the work order total,
+what is already invoiced (non-draft, non-rejected `work order` lines on the job,
+applied to work orders in order) and what is still to bill. Each approval
+reissues the pack with the new part at the bottom, so every trade invoice lines
+up with its parts. Billing is unchanged: the Trade app bills the open work
+orders, which is the still-to-bill figure.
 
 Owner's word, 9 Dec 2026 (Gwelup): the trade's scope must carry the placement
 photos from the report we sent the builder, "so he knows exactly what we told
