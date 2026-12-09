@@ -354,6 +354,7 @@ import {
   getRestorationPlan,
   isRestorationCard,
   isRestorationQuoteDocument,
+  loadRestorationJob,
   markRestorationQuoteSentAction,
   saveRestorationQuoteAction,
   setRestorationPlanAction,
@@ -364,6 +365,7 @@ import {
   restorationBoardAction,
   setRestorationStageAction,
 } from './restoration_stage_store.ts'
+import { restorationProgressClaimAction } from './restoration_setup_visit_store.ts'
 import { setRestorationWorkOrderAction } from './restoration_work_order.ts'
 import {
   RESTORATION_INTAKE_ASSIGNMENT_NOTE,
@@ -371,12 +373,22 @@ import {
 } from './restoration_intake_inspection.ts'
 import { bookRestorationVisit, RestorationVisitRefusal } from './restoration_visit_booking.ts'
 import {
+  afterRestorationQuoteApproved,
+  draftRestorationQuoteWorkOrder,
+  followUpRestorationPurchaseOrder,
+  restorationPoApprovalEnabled,
+  type RestorationPoLanding,
+} from './restoration_po_approval.ts'
+import {
   AdditionalWorkOrderError,
   addJobWorkOrderAction,
   approveAdditionalWorkOrderAction,
   listJobWorkOrdersAction,
 } from './job_additional_work_orders.ts'
-import { RestorationWorkflowError } from './restoration_workflow.ts'
+import { RestorationWorkflowError, restorationScopeText } from './restoration_workflow.ts'
+import { readWorkOrderPack, renderWorkOrderPack, TRADE_WORK_ORDER_PACK_SWITCH } from './work_order_pack_store.ts'
+import { drainWorkOrderPackIssues } from './work_order_pack_issue.ts'
+import { type WorkOrderPack, WorkOrderPackError } from './work_order_pack.ts'
 import { renderRestorationReportAction } from './restoration_report_store.ts'
 import {
   BUILDER_WORK_ORDER_VALUE_NOT_READ as _BUILDER_WORK_ORDER_VALUE_NOT_READ,
@@ -5482,6 +5494,10 @@ const OPS_API_PROFILE_SCOPED_JWT_ACTIONS = new Set([
   // invoice. Both run authTrade + assertAssignedOrMakesafeAccess in the route.
   'my_job_work_order',
   'report_work_order_variation',
+  // Work order pack (work_order_pack.ts): the trade's own approved work
+  // orders on one job as a PDF, behind trade_work_order_pack_v1. authTrade
+  // plus the invoice screen's tier rule run in the route.
+  'my_work_order_pack',
   'my_jobs',
   'trade_job_detail',
   'trade_quote_extract',
@@ -5812,6 +5828,7 @@ export const OPS_API_CRON_SERVICE_ROLE_CLAIM_ACTIONS: ReadonlySet<string> = new 
   'makesafe_story_recompute', // trigger_makesafe_story_recompute (sw_service_key())
   'makesafe_status_shadow_refresh', // trigger_makesafe_status_shadow_refresh (sw_service_key())
   'dispatch_v2_replies_scan', // trigger_dispatch_v2_replies_scan, cron dispatch-v2-replies-scan (sw_service_key())
+  'work_order_pack_drain', // trigger_work_order_pack_drain, cron work-order-pack-drain (sw_service_key())
 ])
 
 // The supplier reply scan, as cron dispatch-v2-replies-scan runs it: the scan
@@ -11280,6 +11297,40 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
           throw error
         }
       }
+      // Work order pack (docs/work-order-pack-v1.md): the office preview of one
+      // trade's approved work orders on one job as a PDF. Read only; stores
+      // and sends nothing. Office figures, so staff only, like job_work_orders.
+      case 'work_order_pack': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser) && authMode !== 'api_key') {
+          return json({ error: 'An authorised operator session is required.', code: 'operator_access_required' }, 403)
+        }
+        if (req.method !== 'GET') return json({ error: 'work_order_pack requires GET', code: 'method_not_allowed' }, 405)
+        try {
+          const pack = await readWorkOrderPack(client, {
+            jobId: url.searchParams.get('job_id') || '',
+            tradeId: url.searchParams.get('user_id') || '',
+            orgId: authMode === 'jwt' ? authUser?.orgId || null : null,
+          })
+          return await workOrderPackResponse(pack, url.searchParams.get('format'))
+        } catch (error) {
+          if (error instanceof WorkOrderPackError) return json({ error: error.message, code: error.code }, error.status)
+          throw error
+        }
+      }
+      // The work order PDF on issue (work_order_pack_issue.ts;
+      // docs/work-orders-unified-v1.md): draws and files the pack for each
+      // approval queued in work_order_pack_issues. Server key only (cron
+      // work-order-pack-drain), POST only. Sends nothing.
+      case 'work_order_pack_drain': {
+        if (!(authMode === 'api_key' && serverSecretPresented)) {
+          return json({ error: 'Server key required.', code: 'server_only' }, 403)
+        }
+        if (req.method !== 'POST') return json({ error: 'work_order_pack_drain requires POST', code: 'method_not_allowed' }, 405)
+        return json(await drainWorkOrderPackIssues(client, {
+          persistPdf: persistMakesafeDocumentPdfBytes,
+          readSwitch: (name: string) => readSwitch(client, name),
+        }, { limit: Number(body?.limit) || undefined }))
+      }
       case 'restoration_set_work_order': {
         if (!_opsApiCallerIsStaffOperator(authMode, authUser) && authMode !== 'api_key') {
           return json({ error: 'An authorised operator session is required.', code: 'operator_access_required' }, 403)
@@ -11309,6 +11360,7 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       case 'restoration_record_quote_decision':
       case 'restoration_board':
       case 'restoration_render_report':
+      case 'restoration_progress_claim':
       case 'restoration_set_stage': {
         const restorationRead = action === 'restoration_plan' || action === 'restoration_board'
         if (
@@ -14118,6 +14170,8 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       case 'my_job_work_order':
       case 'report_work_order_variation':
         return await handleTradeJobWorkOrderAction(req, client, action, body)
+      case 'my_work_order_pack':
+        return await handleTradeWorkOrderPackAction(req, client)
       case 'my_jobs':
       case 'trade_job_detail':
       case 'trade_quote_extract':
@@ -20813,6 +20867,65 @@ export const tradeJobWorkOrderRedaction: TradeRedaction = {
   scopeTextKey: (key) => TRADE_WO_SCOPE_ITEM_ALLOWLIST.has(key) && TRADE_SCOPE_NARRATIVE_TEXT_KEYS.has(key),
 }
 
+// The work order pack as a response: the PDF itself (format=pdf) or JSON with
+// the pack and the PDF as base64. Drawn from the records on every call, so it
+// always matches them; content_hash names the version.
+async function workOrderPackResponse(pack: WorkOrderPack, format: string | null): Promise<Response> {
+  const pdf = await renderWorkOrderPack(pack)
+  if (format === 'pdf') {
+    return new Response(pdf.bytes as unknown as BodyInit, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/pdf',
+        'Content-Disposition': `inline; filename="${pdf.fileName.replace(/"/g, '')}"`,
+        'Cache-Control': 'no-store',
+        ...CORS,
+      },
+    })
+  }
+  return json({
+    schema: 'work-order-pack-response.v1',
+    pack,
+    issued_on: pdf.issuedOn,
+    file_name: pdf.fileName,
+    byte_length: pdf.bytes.length,
+    pdf_base64: bytesToBase64(pdf.bytes),
+  })
+}
+
+// The trade's own work order pack (owner, 4 Dec 2026). The figures are the
+// ones the invoice screen already gives this caller (trade_invoice_job_modes):
+// the same work orders (pickTradeWorkOrder's rule) and the same tier rule
+// (office, division manager of the job's vertical, or allocated). Never
+// another trade's named work order. Off until trade_work_order_pack_v1 is on.
+export async function handleTradeWorkOrderPackAction(req: Request, client: any): Promise<Response> {
+  if (req.method !== 'GET') return json({ error: 'my_work_order_pack requires GET', code: 'method_not_allowed' }, 405)
+  const tradeUser = await authTrade(req, client)
+  if (!(await readSwitch(client, TRADE_WORK_ORDER_PACK_SWITCH))) {
+    return json({ error: 'Work order PDFs are not switched on yet.', code: 'work_order_pack_off' }, 403)
+  }
+  const url = new URL(req.url)
+  const jobId = url.searchParams.get('job_id') || ''
+  if (!jobId) return json({ error: 'job_id required', code: 'job_id_required' }, 400)
+  const access: TradeJobAccessContext = { orgId: tradeUser.orgId, managedVerticals: tradeUser.managedVerticals }
+  let tier: TradeJobAccessTier
+  try {
+    tier = (await resolveTradeJobAccessTier(client, jobId, tradeUser.id, { isOffice: false, access })).tier
+  } catch {
+    return json({ error: 'Could not check your access to this job.', code: 'work_order_pack_unreadable' }, 503)
+  }
+  if (tier !== 'office' && tier !== 'division_manager' && tier !== 'allocated') {
+    return json({ error: 'You are not on this job.', code: 'not_allocated' }, 403)
+  }
+  try {
+    const pack = await readWorkOrderPack(client, { jobId, tradeId: tradeUser.id, orgId: tradeUser.orgId })
+    return await workOrderPackResponse(pack, url.searchParams.get('format'))
+  } catch (error) {
+    if (error instanceof WorkOrderPackError) return json({ error: error.message, code: error.code }, error.status)
+    throw error
+  }
+}
+
 // Trade doors for the job work order. Access is the ONE per-job tier decision
 // (assertAssignedOrMakesafeAccess); the variation also requires the caller's
 // own invoice, checked inside reportWorkOrderVariation.
@@ -24859,6 +24972,7 @@ async function autoAllocateRestorationIntake(
     builderPoNumber?: string | null
     clientName?: string | null
     clientPhone?: string | null
+    scopeText?: string | null
   } = {},
 ): Promise<void> {
   if (!job?.id) return
@@ -24891,6 +25005,7 @@ async function autoAllocateRestorationIntake(
     builderPoNumber: details.builderPoNumber ?? null,
     clientName: details.clientName ?? job.client_name ?? null,
     clientPhone: details.clientPhone ?? null,
+    scopeText: details.scopeText ?? null,
   }, crew, {
     sendSms: (phone, message, recipient) =>
       sendSmsViaGhlWithReceipt(phone, message, undefined, recipient),
@@ -25397,6 +25512,9 @@ async function createMakesafeJob(
           builderPoNumber: builder_po_number || null,
           clientName: client_name || null,
           clientPhone: mobile || phone || null,
+          // The builder's scope decides whether the first visit is an
+          // inspection with its own work order (restoration_intake_inspection.ts).
+          scopeText: restorationScopeText(job, { special_instructions: reviewedSpecialInstructions }),
         })
       } else {
         await autoAllocateMakesafeIntakeToHugo(client, job)
@@ -27454,8 +27572,20 @@ export async function dispatchRestorationAction(
     if (method !== 'POST') return json({ error: `${action} requires POST`, code: 'method_not_allowed' }, 405)
     switch (action) {
       case 'restoration_set_plan': return json(await setRestorationPlanAction(client, body, caller))
-      case 'restoration_save_quote':
-        return json(await saveRestorationQuoteAction(client, body, caller, { persistPdf: persistMakesafeDocumentPdfBytes }))
+      case 'restoration_save_quote': {
+        const result: any = await saveRestorationQuoteAction(client, body, caller, { persistPdf: persistMakesafeDocumentPdfBytes })
+        // Owner, 9 Dec 2026: the trade's work order is drafted at quote time
+        // (restoration_po_approval.ts). A draft only: nothing approved or sent.
+        const jobId = result?.job?.id
+        if (jobId && !result?.dry_run && result?.quote && await restorationPoApprovalEnabled(client)) {
+          try {
+            result.trade_work_order = await draftRestorationQuoteWorkOrder(client, String(jobId), result.quote)
+          } catch (e: any) {
+            result.trade_work_order = { state: 'skipped', reason: String(e?.message || e) }
+          }
+        }
+        return json(result)
+      }
       case 'restoration_mark_quote_sent': {
         const result: any = await markRestorationQuoteSentAction(client, body, caller)
         const jobId = result?.job?.id
@@ -27473,10 +27603,25 @@ export async function dispatchRestorationAction(
           result.board_stage = await advanceRestorationStageAfter(
             client, String(jobId), 'quote_approved', caller.label || 'restoration action',
           )
+          // Owner, 9 Dec 2026: an approved quote approves the trade's work
+          // order drafted with it and texts him; no work order texts the owner.
+          if (await restorationPoApprovalEnabled(client)) {
+            result.trade_work_order = await afterRestorationQuoteApproved(client, String(jobId), result.quote, {
+              sendSms: (phone, message, recipient) =>
+                sendSmsViaGhlWithReceipt(phone, message, undefined, recipient),
+            })
+          }
         }
         return json(result)
       }
       case 'restoration_set_stage': return json(await setRestorationStageAction(client, body, caller))
+      // The setup visit's progress claim (docs/restoration-setup-visit-v1.md).
+      // dry_run is the default; a live call records the visit, price-free, and
+      // moves the card to Works. It never touches Xero or sends anything.
+      case 'restoration_progress_claim':
+        return json(await restorationProgressClaimAction(client, body, caller, {
+          advanceStage: (jobId, label) => advanceRestorationStageAfter(client, jobId, 'setup_visit_done', label),
+        }))
       // The job's restoration report PDF (docs/restoration-board-v1.md,
       // "Report"). dry_run is the default and writes nothing; a live call files
       // the PDF as the job's makesafe_report document through the one attach
@@ -36307,6 +36452,35 @@ function deterministicScanApprovalBody(
   }
 }
 
+// A builder's order that approves a restoration quote (restoration_po_approval.ts,
+// owner 9 Dec 2026). Read once per run; off, missing or unreadable passes
+// nothing, so the run's options are exactly what they were.
+const RESTORATION_PO_CALLER: RestorationCaller = {
+  label: 'agent:restoration-po-approval',
+  userId: null,
+  orgId: null,
+}
+async function restorationPoApprovalRunOption(client: any): Promise<Record<string, unknown>> {
+  if (!await restorationPoApprovalEnabled(client)) return {}
+  return {
+    restorationPoApproval: {
+      followUp: (landing: RestorationPoLanding) =>
+        followUpRestorationPurchaseOrder(client, landing, {
+          loadJob: async (jobId: string) => {
+            const loaded = await loadRestorationJob(client, { job_id: jobId }, RESTORATION_PO_CALLER)
+            return { job: loaded.job, detail: loaded.detail, plan: loaded.plan }
+          },
+          recordDecision: (decisionBody: Record<string, unknown>) =>
+            decideRestorationQuoteAction(client, decisionBody, RESTORATION_PO_CALLER),
+          advanceStage: (jobId: string) =>
+            advanceRestorationStageAfter(client, jobId, 'quote_approved', RESTORATION_PO_CALLER.label || 'restoration PO approval'),
+          sendSms: (phone: string, message: string, recipient: InternalSmsRecipient) =>
+            sendSmsViaGhlWithReceipt(phone, message, undefined, recipient),
+        }),
+    },
+  }
+}
+
 async function scanSesMakesafes(
   client: any,
   deps: StandingScanDeps = {},
@@ -36346,6 +36520,7 @@ async function scanSesMakesafes(
       applyDeterministicBuilderCancellation(client, command),
     notifyPhysicalJob: notifyMintedDeterministicPhysicalJob,
     ...(repairAutoIntake ? { repairAutoIntake: true } : {}),
+    ...(await restorationPoApprovalRunOption(client)),
   })
 }
 
@@ -36402,6 +36577,7 @@ async function scanFreshMakesafeSource(
       applyDeterministicBuilderCancellation(client, command),
     notifyPhysicalJob: notifyMintedDeterministicPhysicalJob,
     ...(repairAutoIntake ? { repairAutoIntake: true } : {}),
+    ...(await restorationPoApprovalRunOption(client)),
   })
   const { data: pendingDraft, error: pendingDraftError } = await client
     .from('makesafe_intake_drafts')
@@ -61043,7 +61219,7 @@ async function withAgreedLabourForAllocatedJobsOnly(
     }
     out.push(tier === 'office' || tier === 'division_manager' || tier === 'allocated'
       ? job
-      : (({ cap_work_order_id: _capId, cap_agreed_ex: _capEx, work_orders: _orders, ...rest }) =>
+      : (({ cap_work_order_id: _capId, cap_agreed_ex: _capEx, work_orders: _orders, work_order_amounts_ex: _amounts, ...rest }) =>
         ({ ...rest, work_order_agreed_ex: null, job_work_order_id: null }))(job))
   }
   return out

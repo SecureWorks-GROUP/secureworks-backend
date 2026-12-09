@@ -9,6 +9,7 @@ import {
   RESTORATION_INSPECTION_TRADE_EMAIL,
   restorationInspectionReference,
   restorationInspectionSite,
+  restorationIntakeIsInspection,
   runRestorationInspectionIntake,
 } from "./restoration_intake_inspection.ts";
 
@@ -203,4 +204,26 @@ Deno.test("a trade with no phone is not texted", async () => {
   const r: any = await runRestorationInspectionIntake(client, CTX, [{ ...JEAN, phone: null }], deps);
   assertEquals(r.text.state, "no_phone");
   assertEquals(sent.length, 0);
+});
+
+Deno.test("only a builder asking for an inspection and quote gets the $88 inspection work order", async () => {
+  assertEquals(restorationIntakeIsInspection({ scopeText: "Please attend to quote water damage to the kitchen." }), true);
+  assertEquals(restorationIntakeIsInspection({ scopeText: "Inspect and quote. Do not carry out any works." }), true);
+  assertEquals(restorationIntakeIsInspection({ scopeText: null }), true);
+  assertEquals(restorationIntakeIsInspection({ scopeText: "Fire damage: strip out and dry the rear rooms." }), false);
+
+  const client = fakeClient();
+  const { sent, deps } = sender();
+  const r: any = await runRestorationInspectionIntake(
+    client,
+    { ...CTX, scopeText: "Fire damage: strip out and dry the rear rooms." },
+    [MARNIN, JEAN],
+    deps,
+  );
+  assertEquals(r.work_order.state, "not_an_inspection");
+  assertEquals(client.calls.length, 0);
+  assertEquals(client.wo.agreed_labour_ex, null);
+  assertEquals(sent.length, 1);
+  assert(!sent[0].message.includes("$88"));
+  assert(!sent[0].message.includes("moisture inspection"));
 });

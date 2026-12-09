@@ -88,6 +88,19 @@ export const JOB_WORK_ORDER_JOB_TYPES: ReadonlySet<string> = new Set([
 /** Same switch as crew_invoice_job_work_order. Off: fencing and patio only. */
 export const JOB_WORK_ORDER_ALL_TYPES_FLAG = "job_work_order_all_types_v1";
 
+/**
+ * Every job type may hold a job work order, a variation and an office edit
+ * (owner, 7 Dec 2026: one work order system for every job type;
+ * docs/work-orders-unified-v1.md), while job_work_order_all_types_v1 is on.
+ * Fencing and patio always may. Quote fill stays fencing and patio: only they
+ * have a quote shape it reads.
+ */
+export async function jobWorkOrderTypeEligible(client: any, job: any): Promise<boolean> {
+  const typeName = String(job?.type || "").trim();
+  if (JOB_WORK_ORDER_JOB_TYPES.has(typeName)) return true;
+  return typeName !== "" && await readFlag(client, JOB_WORK_ORDER_ALL_TYPES_FLAG);
+}
+
 /** Mirror of public.job_work_order_billed_invoice_statuses(). */
 export const JOB_WORK_ORDER_BILLED_INVOICE_STATUSES: ReadonlySet<string> =
   new Set([
@@ -1829,7 +1842,7 @@ export async function createJobWorkOrder(client: any, body: any) {
   const jobId = requireUuid(body?.job_id, "job_id");
   const patch = validateJobWorkOrderDraftPatch(body);
   const job = await readJob(client, jobId);
-  if (!JOB_WORK_ORDER_JOB_TYPES.has(String(job.type || ""))) {
+  if (!(await jobWorkOrderTypeEligible(client, job))) {
     fail(
       422,
       "job_type_not_eligible",
@@ -2570,7 +2583,7 @@ export async function tradeJobWorkOrderRead(
       : null,
     additional_work_orders: additional,
     reason: live ? null : "no_approved_work_order",
-    can_report_variation: JOB_WORK_ORDER_JOB_TYPES.has(String(job.type || "")),
+    can_report_variation: await jobWorkOrderTypeEligible(client, job),
     my_variations: (mine || []).map((v: any) => ({
       id: v.id,
       trade_invoice_id: v.trade_invoice_id,
@@ -2690,7 +2703,7 @@ export async function reportWorkOrderVariation(
   );
 
   const job = await readJob(client, jobId);
-  if (!JOB_WORK_ORDER_JOB_TYPES.has(String(job.type || ""))) {
+  if (!(await jobWorkOrderTypeEligible(client, job))) {
     fail(
       422,
       "job_type_not_eligible",

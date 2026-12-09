@@ -67,6 +67,14 @@ import {
   type RepairAutoIntakeStamp,
   type RepairWorkOrderLanding,
 } from "./repair_intake_auto.ts";
+import {
+  builderAdminName,
+  matchOpenRestorationJob,
+  type OpenRestorationJobMatch,
+  landPurchaseOrderOnRestorationJob,
+  orderReadsAsRestoration,
+  type RestorationPoLanding,
+} from "./restoration_po_approval.ts";
 
 const DEFAULT_ORG_ID = "00000000-0000-0000-0000-000000000001";
 const SES_MAILBOX = "ses@secureworkswa.com.au";
@@ -117,6 +125,13 @@ export interface DeterministicRuntimeOptions {
   // repair draft parks, repair jobs stay invisible to the obligation match and
   // an orphan collection order stays an exception. Rules: repair_intake_auto.ts.
   repairAutoIntake?: boolean;
+  // A builder's order that approves a restoration quote
+  // (`feature_flags.restoration_po_approval_auto_v1`, read once per run by the
+  // caller; restoration_po_approval.ts). Absent is today's behaviour exactly:
+  // a second order on a restoration claim opens a draft for a new job.
+  restorationPoApproval?: {
+    followUp: (landing: RestorationPoLanding) => Promise<unknown>;
+  };
 }
 
 export interface BuilderCancellationCommand {
@@ -234,6 +249,11 @@ export interface DeterministicRuntimeReport {
     landed_on_existing_job: number;
     orphan_lifecycle_drafts: number;
     make_safe_on_repair_claim: number;
+  };
+  // Present only on a run with the restoration order landing switched on.
+  restoration_po_approval?: {
+    landed_on_restoration_job: number;
+    follow_up_failed: number;
   };
   selection: {
     mode: DeterministicSelectionMode;
@@ -4547,12 +4567,17 @@ function withheldCasePlan(
 // no `job_id`, and names the job in `recovery_cursor.landedOnRepairJob`.
 const LANDED_ON_REPAIR_JOB_DECISION =
   "deterministic landed_on_existing_repair_job";
+// The same fate for a builder's order landed on the claim's restoration job
+// (restoration_po_approval.ts); the job is in `recovery_cursor.landedOnRepairJob`
+// too, so every reader of that key reads both.
+const LANDED_ON_RESTORATION_JOB_DECISION =
+  "deterministic landed_on_existing_restoration_job";
 
 function isLandedOnRepairJobRow(row: any): boolean {
+  const reason = String(row?.last_decision_reason || "");
   return Boolean(row) && !row.job_id && row.state === "accounted_non_wo" &&
-    String(row.last_decision_reason || "").startsWith(
-      LANDED_ON_REPAIR_JOB_DECISION,
-    );
+    (reason.startsWith(LANDED_ON_REPAIR_JOB_DECISION) ||
+      reason.startsWith(LANDED_ON_RESTORATION_JOB_DECISION));
 }
 
 async function accountCaseLandedOnRepairJob(
@@ -4563,6 +4588,7 @@ async function accountCaseLandedOnRepairJob(
     jobNumber: string | null;
     relation: string;
   },
+  decision: string = LANDED_ON_REPAIR_JOB_DECISION,
 ): Promise<any> {
   const { data, error } = await client.from("makesafe_intake_cases")
     .update({
@@ -4571,7 +4597,7 @@ async function accountCaseLandedOnRepairJob(
       blocked_reasons: [],
       last_decision_provenance: "deterministic",
       last_decision_actor: DETERMINISTIC_INTAKE_VERSION,
-      last_decision_reason: `${LANDED_ON_REPAIR_JOB_DECISION} ${target.jobId}`,
+      last_decision_reason: `${decision} ${target.jobId}`,
       recovery_cursor: {
         ...plan.recoveryCursor,
         nextStage: null,
@@ -5688,6 +5714,13 @@ export async function runDeterministicIntake(
     make_safe_on_repair_claim: 0,
   };
   if (repairAutoIntake) report.repair_intake = repairIntakeReport;
+  const restorationPoReport = {
+    landed_on_restoration_job: 0,
+    follow_up_failed: 0,
+  };
+  if (options.restorationPoApproval) {
+    report.restoration_po_approval = restorationPoReport;
+  }
   // The snapshot the repair-job match reads, plus every repair job this run
   // mints: two purchase orders on one claim often arrive in the same minute,
   // and the second must see the job the first one just became.
@@ -5905,6 +5938,44 @@ export async function runDeterministicIntake(
           }
         }
       }
+      // A builder's order on a claim whose restoration job is already open
+      // (ML Builders approves a quote with a NEW purchase order on the same
+      // claim, its email reading exactly like a first work order) lands on
+      // that job instead of opening a draft for a second one, and its
+      // follow-up records the approval when the order matches the quote
+      // (restoration_po_approval.ts). Same guards as the repair landing: no
+      // job or draft already holds the order, and the auto-file brakes hold it.
+      let restorationLandingTarget:
+        | Extract<OpenRestorationJobMatch, { kind: "one" }>
+        | null = null;
+      if (
+        options.restorationPoApproval &&
+        !repairLandingTarget &&
+        !existing?.job_id &&
+        !existingObligationJobs.get(casePlan.instructionKey) &&
+        (!bindingException ||
+          bindingException.kind === "terminal_job_binding") &&
+        inferredParentRelation(casePlan) !== "reopen_of" &&
+        (casePlan.state === "confirmed_live_job" ||
+          casePlan.state === "blocked_live_job") &&
+        !casePlan.identity.syntheticLivefireMarker &&
+        options.advanceDrafts !== false &&
+        orderReadsAsRestoration(casePlan)
+      ) {
+        const restorationMatch = matchOpenRestorationJob(
+          casePlan.identity,
+          repairJobRows,
+          obligationMatches.refPrefixes,
+        );
+        if (
+          restorationMatch.kind === "one" &&
+          restorationMatch.relation !== "same" &&
+          !await findDraft(client, casePlan.recoveryCursor.sideEffectKeys.draft)
+        ) {
+          restorationLandingTarget = restorationMatch;
+          bindingException = null;
+        }
+      }
       let effectivePlan = bindingException
         ? obligationBindingExceptionPlan(casePlan, bindingException)
         : casePlan;
@@ -6071,6 +6142,76 @@ export async function runDeterministicIntake(
           ),
         };
         repairIntakeReport.landed_on_existing_job++;
+      } else if (
+        wantsJob && transitionAllowed && restorationLandingTarget &&
+        options.restorationPoApproval
+      ) {
+        // As the repair landing: the case was saved above as awaiting job
+        // creation and takes its landed fate only at the end, so a landing
+        // that fails part way is retried on the next run.
+        const stagedWorkOrders = await stageAttachments(
+          client,
+          saved.caseRow.id,
+          effectivePlan,
+          sourceMap,
+          onStorageBlocker,
+          (outcome) => {
+            if (outcome === "artifact") report.totals.artifacts_created++;
+          },
+        );
+        const pdfText = (effectivePlan.pdfDocuments || [])
+          .find((document) => document.status === "extracted" && document.text)
+          ?.text || null;
+        const landing: RestorationPoLanding = {
+          jobId: restorationLandingTarget.jobId,
+          jobExternalRef: restorationLandingTarget.externalRef,
+          caseId: saved.caseRow.id,
+          instructionKey: effectivePlan.instructionKey,
+          claimRef: effectivePlan.identity.externalRefCanonical,
+          workOrderNumber: effectivePlan.identity.builderWoCanonical,
+          purchaseOrder: effectivePlan.identity.builderPoCanonical!,
+          valueExGst: planWorkOrderValueExGst(effectivePlan),
+          builderPerson: builderAdminName(pdfText),
+          sourcePostIds: effectivePlan.sourcePostIds,
+          receivedAt: sourceMap.get(effectivePlan.primarySourcePostId)
+            ?.receivedAt || null,
+          attachments: stagedWorkOrders,
+        };
+        await landPurchaseOrderOnRestorationJob(client, landing, {
+          attachEvidence: (evidenceClient, jobIds, attachments) =>
+            ensureIntakeWorkOrderEvidence(
+              evidenceClient,
+              jobIds,
+              attachments,
+              {},
+              { refreshIdentity: () => Promise.resolve(null) },
+            ),
+        });
+        saved = {
+          ...saved,
+          caseRow: await accountCaseLandedOnRepairJob(
+            client,
+            effectivePlan,
+            {
+              jobId: restorationLandingTarget.jobId,
+              jobNumber: restorationLandingTarget.jobNumber,
+              relation: restorationLandingTarget.relation,
+            },
+            LANDED_ON_RESTORATION_JOB_DECISION,
+          ),
+        };
+        restorationPoReport.landed_on_restoration_job++;
+        // The follow-up runs once per order (a job event claims it) and never
+        // fails the landing: the order is on the job either way.
+        try {
+          await options.restorationPoApproval.followUp(landing);
+        } catch (error) {
+          restorationPoReport.follow_up_failed++;
+          console.error(
+            "[makesafe-intake] restoration order follow-up failed:",
+            error instanceof Error ? error.message : String(error),
+          );
+        }
       } else if (wantsJob && transitionAllowed) {
         const repairDecision: RepairAutoIntakeDecision | null =
           !repairAutoIntake || orphanLifecycleReview

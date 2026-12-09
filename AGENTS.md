@@ -1715,9 +1715,30 @@ actions `restoration_*`. What must not regress:
   pair, see "The Curated Renderer Pin"). Contract: `docs/restoration-board-v1.md`,
   "Report"; tests: `restoration_report_render_test.ts`.
 
+- **Setup visit and progress claim** (owner, 7 Dec 2026): the trade records the
+  setup visit in SecureScan (`scan_jobs.plan`, `markup.setup`);
+  `restoration_progress_claim` (`restoration_setup_visit*.ts`) reads it with the
+  APPROVED quote and claims the set-up and done strip-out now, lists hire and
+  later visits at $0. Its grouping rule is the editor's `setupClaimGroup`:
+  change both together. Dry run by default; live writes only a price-free
+  `metadata.restoration_setup`, one job event and the Works stage. Contract:
+  `docs/restoration-setup-visit-v1.md`.
+
 Tests: `restoration_intake_test.ts`, `restoration_workflow_test.ts`,
 `restoration_workflow_store_test.ts`, the SWRESTO cases in
 `makesafe_intake_auto_allocate_test.ts`.
+
+## A Builder's Order On An Open Restoration Job Lands On It
+
+Behind `feature_flags.restoration_po_approval_auto_v1` (seeded off),
+`restoration_po_approval.ts` lands a builder's new purchase order on the open
+restoration job of its claim (never a second job or draft; case accounted like
+the repair landing, never `job_id`), records the approval only when the order
+matches the CURRENT sent quote to the cent, moves the job to Works, approves the
+trade's work order drafted at quote time and texts the trade; the owner is
+texted either way. The work order is drafted by `restoration_save_quote`, one
+`additional` row in two parts, and its words carry no money. Contract:
+`docs/restoration-po-approval-v1.md`. Scan tests are named `restoration po: ...`.
 
 ## Repair Mints As A Real SWR- Job Type, Supervised, With No Backfill
 
@@ -4949,8 +4970,9 @@ sealed by `work_orders_additional_guard` and approved only through
 as a `work_order_amount_changes` row. Job-level money therefore stays one pot:
 never add an additional order's amount into a cap, room or pay check by hand,
 and never read `kind <> 'job'` as "crew" (read `kind = 'crew'`). The trade's
-card bills the first work order they have not billed (`pickTradeWorkOrder`),
-those named for the trade before the main one; the cap reads
+card bills every work order they have not billed in one line, added up
+(`openBillAmounts`; the first few in order alone are also accepted, listed in
+`work_order_amounts_ex`), those named for the trade before the main one; the cap reads
 `cap_work_order_id` / `cap_agreed_ex`, and on a job with an order named for a
 trade it also holds each named order for its trade (`ownWorkOrderRoomEx`:
 another trade never bills into it, and the shared part is drawn on once). The

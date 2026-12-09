@@ -48,8 +48,13 @@ seal and approval: `supabase/migrations/20261119090000_additional_job_work_order
 
 The trade app's Pay tab bills one agreed amount per job card
 (`work_order_agreed_ex` on `my_hours` and `trade_invoice_job_modes`). With
-more than one work order on the job, that amount is the first work order this
-trade has not billed yet (`pickTradeWorkOrder`). The job's work orders a trade
+more than one work order on the job, that amount is every work order this
+trade has not billed yet, added up, in one line (owner, 4 Dec 2026: the same
+set the work order PDF shows; `openBillAmounts`). Billing only the first open
+one, or the first few in order, is still accepted: every such amount is listed
+in `work_order_amounts_ex` (smallest first) and `workOrderAmountRefusal`
+accepts any of them. `job_work_order_id` stays the first open one
+(`pickTradeWorkOrder`). The job's work orders a trade
 may bill are, in order: those named for this trade (`assigned_user_id`), then
 the main one, then those named for nobody, each group by approval. A work
 order named for another trade is never offered. What this trade has billed on

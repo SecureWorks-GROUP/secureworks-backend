@@ -307,7 +307,7 @@ export function parseAdditionalAgreed(value: unknown): number {
   return money(n);
 }
 
-const MONEY_IN_TEXT = /\$|\b\d+(?:\.\d+)?\s*(?:\/\s*(?:hr|hour|h)|per\s+hour|an\s+hour)\b/i;
+export const MONEY_IN_TEXT = /\$|\b\d+(?:\.\d+)?\s*(?:\/\s*(?:hr|hour|h)|per\s+hour|an\s+hour)\b/i;
 
 /** Pure. Trades read every word of a work order: no amount or rate in it. */
 export function assertNoMoneyInText(value: string, field: string): void {

@@ -25,6 +25,17 @@
 // Neither step may fail the mint: each is logged and left for the office.
 // The works themselves get their own additional work order once the quote is
 // approved; this is only the inspection visit.
+//
+// Only when the builder asked for an inspection and a quote (owner, 7 Dec 2026,
+// after the fire job SWRESTO-261806 got an $88 inspection the builder never
+// asked for). The builder's own scope decides, read by readRestorationScope:
+// assess_and_quote gets the inspection work order; do_and_charge (attend and
+// do the work) does not. Its work order stays the blank draft the job opened
+// with, for the office to fill with the real scope and amount, and the trade is
+// still texted to arrange the visit, without an amount. A job minted with no
+// scope text keeps the earlier behaviour.
+
+import { readRestorationScope } from "./restoration_workflow.ts";
 
 export const RESTORATION_INSPECTION_HOURS = 2;
 export const RESTORATION_INSPECTION_RATE_EX = 44;
@@ -58,6 +69,8 @@ export interface RestorationInspectionContext {
   builderPoNumber: string | null;
   clientName?: string | null;
   clientPhone?: string | null;
+  /** The builder's scope (restorationScopeText). Decides whether the visit is an inspection. */
+  scopeText?: string | null;
 }
 
 export interface RestorationInspectionTrade {
@@ -138,7 +151,9 @@ export function buildRestorationInspectionText(
     site ? `Site: ${site}` : "",
     client ? `Client: ${client}` : "",
     reference ? `Builder ref: ${reference}` : "",
-    "Job: moisture inspection, readings, photos and room scan for the report and quote.",
+    restorationIntakeIsInspection(ctx)
+      ? "Job: moisture inspection, readings, photos and room scan for the report and quote."
+      : "Job: the builder's work order is on the job in the app. The office will set your work order.",
     "Please call the client to arrange a time, then book the date in the Trade App.",
     workOrderApproved
       ? `Your work order is approved: ${RESTORATION_INSPECTION_HOURS} hours ($${RESTORATION_INSPECTION_AGREED_EX}).`
@@ -275,6 +290,12 @@ export async function textRestorationInspectionTrade(
     : { state: "not_accepted", reason: result.failureReason || "not accepted" };
 }
 
+/** Pure. Does the builder's scope ask for an inspection (assess and quote)? */
+export function restorationIntakeIsInspection(ctx: Pick<RestorationInspectionContext, "scopeText">): boolean {
+  if (ctx.scopeText === undefined || ctx.scopeText === null || !ctx.scopeText.trim()) return true;
+  return readRestorationScope(ctx.scopeText).mode === "assess_and_quote";
+}
+
 /** WRITE. Both steps for a freshly minted restoration card. Never throws. */
 export async function runRestorationInspectionIntake(
   client: any,
@@ -293,7 +314,9 @@ export async function runRestorationInspectionIntake(
   };
   let workOrder: any = null;
   try {
-    workOrder = await fillRestorationInspectionWorkOrder(client, ctx, trade);
+    workOrder = restorationIntakeIsInspection(ctx)
+      ? await fillRestorationInspectionWorkOrder(client, ctx, trade)
+      : { state: "not_an_inspection", workOrderId: null };
   } catch (e: any) {
     console.error("[ops-api] restoration inspection work order failed for", ctx.jobNumber, e?.message || e);
     workOrder = { state: "failed", reason: String(e?.message || e) };
