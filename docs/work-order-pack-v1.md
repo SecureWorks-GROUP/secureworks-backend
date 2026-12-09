@@ -126,3 +126,13 @@ Both are reads: they write, store and send nothing.
 - Restoration intake opens the main inspection work order with no
   `assigned_user_id`, so it reads as the job's shared work order (any trade on
   the job may bill it). Naming it for the inspection trade is a separate change.
+
+## Every job type: one order, original plus variations (9 Dec 2026)
+
+Owner, 9 Dec 2026: work orders are one standard system. Every job type's pack
+(fencing, patio, restoration, repair, make-safe, miscellaneous) uses the
+restoration layout above: one order per trade per job, the first work order the
+Original order, each later one Variation N, reissued as Revision N, with
+invoiced to date and balance to bill (what the trade has billed on the job's
+work order lines, part-billed amounts counted). Only restoration adds the
+report's placement pages and renames an untitled main order "Inspection".

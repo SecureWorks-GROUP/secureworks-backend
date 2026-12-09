@@ -135,12 +135,9 @@ export async function readWorkOrderPack(
     );
   }
 
-  // Restoration: what this trade has already invoiced on the job's work
-  // orders, so earlier work (the inspection) shows apart from the new work.
-  let invoicedEx: number | null = null;
-  if (resolveWorkOrderClassification(null, jobView) === "restoration") {
-    invoicedEx = await readTradeWorkOrderInvoicedEx(client, jobId, tradeId);
-  }
+  // Every job type: what this trade has already invoiced on the job's work
+  // orders, for "invoiced to date" and "balance to bill".
+  const invoicedEx = await readTradeWorkOrderInvoicedEx(client, jobId, tradeId);
 
   const pack = await buildWorkOrderPack({
     job: {

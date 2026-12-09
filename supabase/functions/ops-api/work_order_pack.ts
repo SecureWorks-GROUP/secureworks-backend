@@ -287,19 +287,20 @@ export async function buildWorkOrderPack(input: WorkOrderPackInput): Promise<Wor
   // The pack's classification is its main work order's, else the first's.
   const classification = (orders.find((o) => o.main) || orders[0])?.classification || jobClassification;
 
-  // Restoration: work already invoiced is shown apart from what this work
-  // order allocates now. Trades bill work orders in order, so the invoiced
+  // Work already invoiced (every job type): invoiced to date and balance to
+  // bill. Trades bill work orders in order, so the invoiced
   // amount covers the earliest ones; a part is marked only when wholly covered.
-  const invoicedEx = classification === "restoration" ? num(input.invoiced_ex) : null;
-  let anyInvoiced = false;
-  if (invoicedEx !== null && invoicedEx > 0) {
+  const invoicedEx = num(input.invoiced_ex);
+  const anyInvoiced = invoicedEx !== null && invoicedEx > 0;
+  const totalCents = orders.reduce((sum, o) => sum + Math.round(o.agreed_ex * 100), 0);
+  const invoicedCents = anyInvoiced ? Math.min(Math.round((invoicedEx as number) * 100), totalCents) : 0;
+  if (anyInvoiced) {
     let left = Math.round(invoicedEx * 100);
     for (const o of orders) {
       const cents = Math.round(o.agreed_ex * 100);
       if (cents > left) break;
       left -= cents;
       o.already_invoiced = true;
-      anyInvoiced = true;
     }
   }
   const fresh = orders.filter((o) => !o.already_invoiced);
@@ -322,7 +323,9 @@ export async function buildWorkOrderPack(input: WorkOrderPackInput): Promise<Wor
     ...(anyInvoiced
       ? {
         new_hours: fresh.some((o) => o.hours === null) ? null : sumHours(fresh.map((o) => o.hours)),
-        new_ex: money(fresh.reduce((sum, o) => sum + Math.round(o.agreed_ex * 100), 0) / 100),
+        // Balance to bill: the whole order less what the trade has invoiced
+        // (a part-billed work order still counts what was billed).
+        new_ex: money((totalCents - invoicedCents) / 100),
       }
       : {}),
     report_pages: classification === "restoration" && input.report?.pages?.length
