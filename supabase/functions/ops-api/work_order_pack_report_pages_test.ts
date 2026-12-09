@@ -127,7 +127,7 @@ Deno.test("restoration: one work order in parts, the report pages named and in t
   assert(pdf.bytes.length > 1000);
 });
 
-Deno.test("fencing and other work: report pages never attach, the pack reads as before", async () => {
+Deno.test("fencing and other work: same order and variations layout, report pages never attach", async () => {
   const fence = await buildWorkOrderPack({
     job: { id: "j", job_number: "SWF-1", site_address: "1 Road", type: "fencing" },
     builder_reference: null,
@@ -136,8 +136,21 @@ Deno.test("fencing and other work: report pages never attach, the pack reads as 
     report,
   });
   assertEquals(fence.report_pages, null);
-  assert(!packIsOneWorkOrder(fence));
-  assertEquals(packSummaryLine(fence), "Main work order, 2 hours: $88.00 ex GST, super included.");
+  assert(packIsOneWorkOrder(fence));
+  assertEquals(packSummaryLine(fence), "Revision 1. Original order: $88.00 ex GST, super included (2 hours).");
+  const { partLabel } = await import("./work_order_pack_render.ts");
+  assertEquals(partLabel(fence.work_orders[0], fence), fence.work_orders[0].label);
+  const billed = await buildWorkOrderPack({
+    job: { id: "j", job_number: "SWF-1", site_address: "1 Road", type: "fencing" },
+    builder_reference: null,
+    trade: { id: JEAN, name: "Jean Crous" },
+    rows: [{ ...rows[0], scope_items: [{ hours: 2, description: "Fence" }] }],
+    invoiced_ex: 50,
+  });
+  assertEquals(
+    packSummaryLine(billed),
+    "Revision 1. Original order: $88.00 ex GST, super included (2 hours). Invoiced to date $50.00, balance to bill $38.00.",
+  );
 });
 
 Deno.test("restoration: the purchase order is the one that approved the works", () => {

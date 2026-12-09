@@ -41,14 +41,16 @@ export function packVersion(contentHash: string): string {
  *  Dec 2026: "for restoration just have one work order for the full job made
  *  up of little parts"). Each approved work order row is one part; the trade
  *  already bills them as one line (PR #1752). */
-export function packIsOneWorkOrder(pack: Pick<WorkOrderPack, "classification">): boolean {
-  return pack.classification === "restoration";
+export function packIsOneWorkOrder(_pack: Pick<WorkOrderPack, "classification">): boolean {
+  // Every job type: one order per trade per job, the original order plus
+  // numbered variations, reissued as a revision (owner, 9 Dec 2026).
+  return true;
 }
 
 /** A part's name. A restoration main work order with no title is the
  *  intake's inspection visit. */
 export function partLabel(o: WorkOrderPackOrder, pack: Pick<WorkOrderPack, "classification">): string {
-  if (packIsOneWorkOrder(pack) && o.main && /^main work order$/i.test(o.label)) {
+  if (pack.classification === "restoration" && o.main && /^main work order$/i.test(o.label)) {
     return "Inspection for the report and quote";
   }
   return o.label;
@@ -187,7 +189,7 @@ export function packInvoicedOrders(pack: Pick<WorkOrderPack, "work_orders">): Wo
 /** What is still to bill on this work order: the whole of it, less the lines
  *  the trade has already invoiced. */
 export function packAllocated(pack: WorkOrderPack): { hours: number | null; ex: number } {
-  if (packInvoicedOrders(pack).length && typeof pack.new_ex === "number") {
+  if (typeof pack.new_ex === "number") {
     return { hours: pack.new_hours ?? null, ex: pack.new_ex };
   }
   return { hours: pack.total_hours, ex: pack.total_ex };
@@ -209,7 +211,7 @@ export function packSummaryLine(pack: WorkOrderPack): string {
       ? `Revision 1. Original order: ${formatAud(pack.total_ex)} ex GST, super included${hoursNote}.`
       : `Revision ${orders.length}. Original order ${formatAud(orig)} plus ${vars} ${vars === 1 ? "variation" : "variations"} ` +
         `${formatAud(varsEx)}: revised total ${formatAud(pack.total_ex)} ex GST, super included${hoursNote}.`;
-    if (!packInvoicedOrders(pack).length) return head;
+    if (typeof pack.new_ex !== "number") return head;
     const toBill = packAllocated(pack);
     return `${head} Invoiced to date ${formatAud(Math.round((pack.total_ex - toBill.ex) * 100) / 100)}, ` +
       `balance to bill ${formatAud(toBill.ex)}.`;

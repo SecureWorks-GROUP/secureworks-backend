@@ -66,7 +66,7 @@ Deno.test("Butler: the main and the additional work order make one pack, 3 hours
   assert(pack.content_hash.startsWith("sha256:"));
   assertEquals(
     packSummaryLine(pack),
-    "Main work order, plus Initial attendance: third hour on site, 3 hours: $134.40 ex GST, super included.",
+    "Revision 2. Original order $88.00 plus 1 variation $46.40: revised total $134.40 ex GST, super included (3 hours).",
   );
 });
 
