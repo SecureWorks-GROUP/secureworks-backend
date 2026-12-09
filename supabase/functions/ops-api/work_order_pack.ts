@@ -32,6 +32,7 @@ import {
   type WorkOrderClassification,
   workOrderClassificationLabel,
 } from "./work_order_classification.ts";
+import type { ReportPlacementPages } from "./work_order_pack_report_pages.ts";
 
 export const WORK_ORDER_PACK_SCHEMA = "work-order-pack.v1" as const;
 
@@ -69,6 +70,13 @@ export type WorkOrderPackInput = {
   builder_po?: string | null;
   trade: { id: string; name: string | null };
   rows: readonly WorkOrderPackRow[];
+  /** Restoration: the report pages that show the works (strip-out and
+   *  equipment placement), attached at the back of the PDF. */
+  report?: ReportPlacementPages | null;
+  /** Restoration: what this trade has already invoiced on the job's work
+   *  orders (ex GST, live invoices only). Work orders are billed in order,
+   *  so the earliest ones this covers read as already invoiced. */
+  invoiced_ex?: number | null;
 };
 
 export type WorkOrderPackLine = {
@@ -76,6 +84,9 @@ export type WorkOrderPackLine = {
   hours: number | null;
   qty: number | null;
   unit: string | null;
+  /** Restoration: the part of the work order this line belongs to (a visit,
+   *  "Works visit" / "Return visit"). Absent when the line names none. */
+  part?: string;
 };
 
 export type WorkOrderPackOrder = {
@@ -90,6 +101,8 @@ export type WorkOrderPackOrder = {
   instructions: string | null;
   hours: number | null;
   agreed_ex: number;
+  /** Restoration: this trade has already invoiced it (earlier work). */
+  already_invoiced?: true;
 };
 
 export type WorkOrderPack = {
@@ -107,6 +120,13 @@ export type WorkOrderPack = {
   total_hours: number | null;
   total_ex: number;
   amount_basis: "ex_gst_super_included";
+  /** Restoration only: the pages of the report we sent the builder that are
+   *  attached to this work order (work_order_pack_report_pages.ts). */
+  report_pages: ReportPlacementPages | null;
+  /** Restoration: the work not yet invoiced, which is what this work order
+   *  now allocates (null when nothing is already invoiced). */
+  new_hours?: number | null;
+  new_ex?: number;
   content_hash: string;
 };
 
@@ -155,11 +175,14 @@ function packLines(value: unknown, where: string): WorkOrderPackLine[] {
     if (!line) continue;
     refuseMoney(line.description, `A scope line on ${where}`);
     if (line.unit) refuseMoney(line.unit, `A scope line's unit on ${where}`);
+    const part = raw && typeof raw === "object" ? text((raw as Record<string, unknown>).part) : "";
+    if (part) refuseMoney(part, `A scope line's part on ${where}`);
     out.push({
       description: line.description,
       hours: line.hours,
       qty: line.quantity,
       unit: line.unit,
+      ...(part ? { part } : {}),
     });
   }
   return out;
@@ -263,6 +286,23 @@ export async function buildWorkOrderPack(input: WorkOrderPackInput): Promise<Wor
 
   // The pack's classification is its main work order's, else the first's.
   const classification = (orders.find((o) => o.main) || orders[0])?.classification || jobClassification;
+
+  // Restoration: work already invoiced is shown apart from what this work
+  // order allocates now. Trades bill work orders in order, so the invoiced
+  // amount covers the earliest ones; a part is marked only when wholly covered.
+  const invoicedEx = classification === "restoration" ? num(input.invoiced_ex) : null;
+  let anyInvoiced = false;
+  if (invoicedEx !== null && invoicedEx > 0) {
+    let left = Math.round(invoicedEx * 100);
+    for (const o of orders) {
+      const cents = Math.round(o.agreed_ex * 100);
+      if (cents > left) break;
+      left -= cents;
+      o.already_invoiced = true;
+      anyInvoiced = true;
+    }
+  }
+  const fresh = orders.filter((o) => !o.already_invoiced);
   const builderWork = BUILDER_CLASSIFICATIONS.has(classification);
   const body = {
     schema: WORK_ORDER_PACK_SCHEMA,
@@ -279,6 +319,20 @@ export async function buildWorkOrderPack(input: WorkOrderPackInput): Promise<Wor
     total_hours: orders.some((o) => o.hours === null) ? null : sumHours(orders.map((o) => o.hours)),
     total_ex: money(orders.reduce((sum, o) => sum + Math.round(o.agreed_ex * 100), 0) / 100),
     amount_basis: "ex_gst_super_included" as const,
+    ...(anyInvoiced
+      ? {
+        new_hours: fresh.some((o) => o.hours === null) ? null : sumHours(fresh.map((o) => o.hours)),
+        new_ex: money(fresh.reduce((sum, o) => sum + Math.round(o.agreed_ex * 100), 0) / 100),
+      }
+      : {}),
+    report_pages: classification === "restoration" && input.report?.pages?.length
+      ? {
+        document_id: String(input.report.document_id),
+        file_name: text(input.report.file_name) || "report.pdf",
+        page_count: Number(input.report.page_count) || 0,
+        pages: input.report.pages.map((p) => ({ page: Number(p.page), heading: text(p.heading) })),
+      }
+      : null,
   };
   return { ...body, content_hash: `sha256:${await sha256Hex(canonicalJson(body))}` };
 }

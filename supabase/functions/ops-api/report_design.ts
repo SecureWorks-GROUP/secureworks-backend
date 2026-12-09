@@ -682,10 +682,16 @@ export class ReportCanvas {
   lead(text: string): void {
     this.openBox();
     this.ensure(LEAD * 3);
+    // Wraps to the box: a long lead used to run off the page (the work order
+    // summary, Gwelup 9 Dec 2026). One line draws exactly as before.
+    const lines = this.wrap(text, this.innerW, BODY, "bold");
+    if (lines.length > 1) this.ensure(lines.length * LEAD + 0.6);
     this.font(BODY, "bold");
     this.colour(C.slate);
-    this.doc.text(reportText(text), this.innerX, this.y + 3.2);
-    this.y += LEAD + 0.6;
+    this.doc.text(lines, this.innerX, this.y + 3.2, {
+      lineHeightFactor: LEAD / (BODY * PT),
+    });
+    this.y += lines.length * LEAD + 0.6;
   }
 
   /** Body paragraphs. Blank lines separate paragraphs. */
@@ -940,7 +946,7 @@ export class ReportCanvas {
    * Close the document: a "Report issued by" table (unless asked not to),
    * then every page's footer once the page count is known.
    */
-  finish(options: { endOfReport?: boolean; issuedOn?: string } = {}): void {
+  finish(options: { endOfReport?: boolean; issuedOn?: string; extraPages?: number } = {}): void {
     const doc = this.doc;
     this.closeBox();
     if (options.endOfReport !== false) {
@@ -962,6 +968,9 @@ export class ReportCanvas {
       this.facts(facts, 4);
     }
     const total = doc.getNumberOfPages();
+    // Pages added after this document is drawn (a work order's attached
+    // report pages) count in "Page n of N".
+    const shownTotal = total + Math.max(0, Math.floor(Number(options.extraPages) || 0));
     for (let page = 1; page <= total; page++) {
       doc.setPage(page);
       const fy = P.H - 13;
@@ -977,7 +986,7 @@ export class ReportCanvas {
         P.MARGIN + nameW + 2.4,
         fy + 4.2,
       );
-      doc.text(`Page ${page} of ${total}`, P.W - P.MARGIN, fy + 4.2, { align: "right" });
+      doc.text(`Page ${page} of ${shownTotal}`, P.W - P.MARGIN, fy + 4.2, { align: "right" });
     }
   }
 }
