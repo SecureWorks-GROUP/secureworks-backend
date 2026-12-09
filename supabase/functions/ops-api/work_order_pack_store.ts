@@ -14,6 +14,17 @@ import {
   type WorkOrderPackRow,
 } from "./work_order_pack.ts";
 import { renderWorkOrderPackPdf } from "./work_order_pack_render.ts";
+import { appendReportPages, readReportPlacementPages } from "./work_order_pack_report_pages.ts";
+import { resolveWorkOrderClassification } from "./work_order_classification.ts";
+import { resolveMailerOpsReportAttachment } from "./ses_mailer_ops_send.ts";
+
+/** The report bytes a read found, kept beside the pack (never in its JSON)
+ *  so the render can copy the pages without a second download. */
+const REPORT_BYTES = new WeakMap<WorkOrderPack, Uint8Array>();
+
+export type WorkOrderPackReportResolver = (
+  jobId: string,
+) => Promise<{ job_document_id: string; file_name: string; bytes: Uint8Array }>;
 
 /** Feature switch for the trade's own read (feature_flags; missing is off).
  *  The office preview does not need it. */
@@ -28,9 +39,23 @@ function unreadable(what: string): WorkOrderPackError {
   return new WorkOrderPackError("work_order_pack_unreadable", `Could not read ${what}. Nothing was drawn.`, 503);
 }
 
+/** Restoration: the purchase order that approved the works (the approved
+ *  quote's decision evidence), which is the one the trade's work is under.
+ *  The job's builder_po_number is the first order (the inspection). */
+export function approvedWorksPo(metadata: any): string | null {
+  const quotes = Array.isArray(metadata?.restoration?.quotes) ? metadata.restoration.quotes : [];
+  for (let i = quotes.length - 1; i >= 0; i--) {
+    const q = quotes[i];
+    if (q?.status !== "approved" || q?.decision?.evidence_kind !== "purchase_order") continue;
+    const m = String(q.decision.evidence_ref || "").match(/PO-\d{3,}/i);
+    if (m) return m[0].toUpperCase();
+  }
+  return null;
+}
+
 export async function readWorkOrderPack(
   client: any,
-  args: { jobId: string; tradeId: string; orgId?: string | null },
+  args: { jobId: string; tradeId: string; orgId?: string | null; resolveReport?: WorkOrderPackReportResolver },
 ): Promise<WorkOrderPack> {
   const jobId = String(args.jobId || "").trim();
   const tradeId = String(args.tradeId || "").trim();
@@ -67,7 +92,18 @@ export async function readWorkOrderPack(
     throw error;
   }
 
-  return await buildWorkOrderPack({
+  // Restoration: the report we sent the builder (the one the builder send
+  // picks), for its strip-out and equipment placement pages.
+  const jobView = { type: job.type ?? null, metadata: job.metadata ?? null };
+  let report: Awaited<ReturnType<typeof readReportPlacementPages>> = null;
+  if (resolveWorkOrderClassification(null, jobView) === "restoration") {
+    report = await readReportPlacementPages(
+      jobId,
+      args.resolveReport || ((id) => resolveMailerOpsReportAttachment(client, id) as any),
+    );
+  }
+
+  const pack = await buildWorkOrderPack({
     job: {
       id: String(job.id),
       job_number: String(job.job_number || ""),
@@ -76,10 +112,14 @@ export async function readWorkOrderPack(
       metadata: job.metadata ?? null,
     },
     builder_reference: details.data?.external_ref ?? null,
-    builder_po: typeof job.metadata?.builder_po_number === "string" ? job.metadata.builder_po_number : null,
+    builder_po: approvedWorksPo(job.metadata) ||
+      (typeof job.metadata?.builder_po_number === "string" ? job.metadata.builder_po_number : null),
     trade: { id: tradeId, name: trade.data.name ?? null },
     rows: rows as WorkOrderPackRow[],
+    report: report?.meta ?? null,
   });
+  if (report && pack.report_pages) REPORT_BYTES.set(pack, report.bytes);
+  return pack;
 }
 
 export async function renderWorkOrderPack(
@@ -87,6 +127,21 @@ export async function renderWorkOrderPack(
   now: Date = new Date(),
 ): Promise<{ bytes: Uint8Array; fileName: string; issuedOn: string }> {
   const issuedOn = perthDay(now);
-  const out = await renderWorkOrderPackPdf(pack, { issuedOn });
-  return { ...out, issuedOn };
+  const reportBytes = REPORT_BYTES.get(pack) ?? null;
+  const out = await renderWorkOrderPackPdf(pack, { issuedOn, reportAttached: !!reportBytes });
+  if (!reportBytes || !pack.report_pages) return { ...out, issuedOn };
+  try {
+    const bytes = await appendReportPages(out.bytes, reportBytes, pack.report_pages.pages, {
+      jobNumber: pack.job_number,
+      tradeName: pack.trade_name,
+      pageCount: pack.report_pages.page_count,
+    });
+    return { ...out, bytes, issuedOn };
+  } catch (error: any) {
+    // Never block the work order on the report: draw it saying the pages are
+    // in the report in the app.
+    console.warn("[ops-api] work order pack: report pages not attached", pack.job_id, String(error?.message || error).slice(0, 200));
+    const plain = await renderWorkOrderPackPdf(pack, { issuedOn, reportAttached: false });
+    return { ...plain, issuedOn };
+  }
 }

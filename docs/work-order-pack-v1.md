@@ -21,6 +21,40 @@ instructions, and its agreed amount. Then a total and how to invoice.
 Butler, SWRESTO-261800, Jean Crous: main work order $88.00 (2 hours) plus
 WO-SWRESTO-261800-2 $46.40 (1 hour) = 3 hours, $134.40 ex GST, super included.
 
+## Restoration: one work order in parts, with the report's pages
+
+Owner's word, 9 Dec 2026 (Gwelup): the trade's scope must carry the placement
+photos from the report we sent the builder, "so he knows exactly what we told
+mlb we would do. Where we would strip out and what equipment we would put
+back", every restoration work order to look like that, and "for restoration
+just have one work order for the full job made up of little parts".
+
+- A restoration pack prints as ONE work order (the main work order's number)
+  made of numbered parts, one total. Each approved row is a part (the intake's
+  untitled $88 main row reads "Inspection for the report and quote"). A row
+  whose scope lines carry `part` (scope_items[].part, a visit such as "Works
+  visit" / "Return visit") prints each named part on its own with its hours;
+  the row's one agreed amount prints once, on its last part ("Amount for parts
+  2 and 3"), never split. `part` is held to the money rule like every word.
+- Billing does not change: the trade already bills all their open work orders
+  on a job as one invoice line (PR #1752), which is what "one work order" means
+  to them. Rows, sealing, the invoice cap and amount changes are untouched.
+- At the back, the pages of the job's report that show the works, copied from
+  the very PDF the builder got (`resolveMailerOpsReportAttachment`, the
+  builder send's pick): "Recommendation and drying plan", "Marked-up photos"
+  (and continued) and "Marked-up floor plan", found by their page title
+  (`work_order_pack_report_pages.ts`, unpdf for text, pdf-lib to copy). Each is
+  stamped with the work order, the trade and its page number. A page with an
+  amount on it is never attached. The report's document id and pages are in
+  `report_pages` and so in the version hash: a new report is a new version.
+- It never blocks the work order: no report, an unreadable one, or a copy
+  that fails draws the pack without the pages and tells the trade to open the
+  report in the app.
+- The builder purchase order printed is the one that approved the works (the
+  approved quote's decision evidence), else the job's first order.
+- Fencing, patio, insurance and make-safe packs read as before (the summary
+  line now wraps instead of running off the page, for every pack).
+
 ## How it stays in sync
 
 Nothing is stored. The pack is read and drawn from the live records each time

@@ -32,6 +32,7 @@ import {
   type WorkOrderClassification,
   workOrderClassificationLabel,
 } from "./work_order_classification.ts";
+import type { ReportPlacementPages } from "./work_order_pack_report_pages.ts";
 
 export const WORK_ORDER_PACK_SCHEMA = "work-order-pack.v1" as const;
 
@@ -69,6 +70,9 @@ export type WorkOrderPackInput = {
   builder_po?: string | null;
   trade: { id: string; name: string | null };
   rows: readonly WorkOrderPackRow[];
+  /** Restoration: the report pages that show the works (strip-out and
+   *  equipment placement), attached at the back of the PDF. */
+  report?: ReportPlacementPages | null;
 };
 
 export type WorkOrderPackLine = {
@@ -76,6 +80,9 @@ export type WorkOrderPackLine = {
   hours: number | null;
   qty: number | null;
   unit: string | null;
+  /** Restoration: the part of the work order this line belongs to (a visit,
+   *  "Works visit" / "Return visit"). Absent when the line names none. */
+  part?: string;
 };
 
 export type WorkOrderPackOrder = {
@@ -107,6 +114,9 @@ export type WorkOrderPack = {
   total_hours: number | null;
   total_ex: number;
   amount_basis: "ex_gst_super_included";
+  /** Restoration only: the pages of the report we sent the builder that are
+   *  attached to this work order (work_order_pack_report_pages.ts). */
+  report_pages: ReportPlacementPages | null;
   content_hash: string;
 };
 
@@ -155,11 +165,14 @@ function packLines(value: unknown, where: string): WorkOrderPackLine[] {
     if (!line) continue;
     refuseMoney(line.description, `A scope line on ${where}`);
     if (line.unit) refuseMoney(line.unit, `A scope line's unit on ${where}`);
+    const part = raw && typeof raw === "object" ? text((raw as Record<string, unknown>).part) : "";
+    if (part) refuseMoney(part, `A scope line's part on ${where}`);
     out.push({
       description: line.description,
       hours: line.hours,
       qty: line.quantity,
       unit: line.unit,
+      ...(part ? { part } : {}),
     });
   }
   return out;
@@ -279,6 +292,14 @@ export async function buildWorkOrderPack(input: WorkOrderPackInput): Promise<Wor
     total_hours: orders.some((o) => o.hours === null) ? null : sumHours(orders.map((o) => o.hours)),
     total_ex: money(orders.reduce((sum, o) => sum + Math.round(o.agreed_ex * 100), 0) / 100),
     amount_basis: "ex_gst_super_included" as const,
+    report_pages: classification === "restoration" && input.report?.pages?.length
+      ? {
+        document_id: String(input.report.document_id),
+        file_name: text(input.report.file_name) || "report.pdf",
+        page_count: Number(input.report.page_count) || 0,
+        pages: input.report.pages.map((p) => ({ page: Number(p.page), heading: text(p.heading) })),
+      }
+      : null,
   };
   return { ...body, content_hash: `sha256:${await sha256Hex(canonicalJson(body))}` };
 }
