@@ -9896,3 +9896,229 @@ Deno.test("repair intake: the guarded approval refusing an automatic repair leav
   assertEquals(store.makesafe_intake_drafts.length, 1);
   assertEquals(store.makesafe_intake_drafts[0].status, "needs_review");
 });
+
+// ── A builder's order that approves a restoration quote ─────────────────────
+// Owner, 9 Dec 2026 (restoration_po_approval.ts): ML Builders approves a
+// restoration quote with a NEW purchase order on the same claim. Gwelup's
+// PO-66388 (9 Dec) and Lynwood's PO-65154 (18 Nov) each sat as a draft for a
+// second job and nothing reached the open job. Replayed here in their real
+// shape, every name, address and number invented. CI runs this file by name
+// filter: these tests start "restoration po:".
+
+function seedRestorationJob(store: Store, input: { id: string; jobNumber: string; claim: string; po: string }) {
+  const job: any = {
+    id: input.id,
+    job_number: input.jobNumber,
+    type: "makesafe",
+    status: "processing",
+    metadata: {
+      makesafe_job_family: "restoration",
+      builder_claim_ref: input.claim,
+      external_ref: input.claim,
+      builder_po_number: input.po,
+      builder_work_order_number: input.claim,
+    },
+  };
+  store.jobs.push(job);
+  store.makesafe_job_details.push({
+    job_id: job.id,
+    external_ref: input.claim,
+    requesting_company_slug: "mlb",
+    requesting_company_name: "mlb",
+    report_type: null,
+    jobs: job,
+  });
+  return job;
+}
+
+function pushMlbRestorationOrder(
+  store: Store,
+  postId: string,
+  input: { claim: string; po: string; subtotal: string; gst: string; total: string; receivedAt: string },
+) {
+  const number = `${input.claim}${input.po}`;
+  store.emails.push(email({
+    post_id: postId,
+    conversation_id: `conversation-${postId}`,
+    received_at: input.receivedAt,
+    subject: `NEW WORK ORDER - ${input.claim} | 9 Sample Road, Testville, WA 6000`,
+    body_content: "Please find the attached work order.",
+  }));
+  const text = [
+    "Work Order",
+    `Work Order Assigned Secureworks Group Pty Ltd Work Order Number ${number}`,
+    `Job Number ${input.claim} Date 09/12/2026`,
+    "Supervisor Name Supervisor Contact",
+    "Admin Name Sam Coordinator Office Contact 08 0000 0001",
+    "Policyholders Name ALEX EXAMPLE",
+    "Policyholders Contact Mobile: 0400000001 Home: Email:",
+    "alex.example@example.test",
+    "Insurer Name Example Insurance",
+    "Site Address 9 Sample Road, Testville, WA 6000",
+    "Other Contact Details",
+    "(Tenant)",
+    "Name Contact",
+    "Additional",
+    "Notes/Instructions:",
+    number,
+    "Restoration",
+    "Restoration - TO BE COMPLETED",
+    "Equipment - Dehumidifier - Standard (per day / capped to 4 days)",
+    "Restoration - Labour Rate 2x Qualified Technicians - Walk-in Robe - Lift the robe carpet through to the doorway - Install and position drying equipment",
+    "Equipment - Standard 3000 CFM Air Mover (per day) Qty: 2",
+    "Waste Removal",
+    "Restoration - TO BE COMPLETED",
+    "Waste Disposal - General (per m3) Removal and disposal: debris, tip fees",
+    "Totals Totals",
+    `Subtotal $${input.subtotal}`,
+    `GST $${input.gst}`,
+    `Total $${input.total}`,
+    "Example Builder Pty Ltd",
+  ].join("\n");
+  store.email_attachments.push({
+    id: `att-${postId}`,
+    email_id: postId,
+    name: `work_order_${number}_Secureworks_Group_Pty_Ltd.pdf`,
+    content_type: "application/pdf",
+    storage_path: `raw/${postId}.pdf`,
+    status: "uploaded",
+    size_bytes: 120_000,
+    sha256: `sha-${postId}`,
+    pdf_extraction_status: "extracted",
+    pdf_extraction_text: text,
+    pdf_extraction_char_count: text.length,
+    pdf_extraction_page_count: 5,
+    pdf_extraction_extractor: "fixture",
+    pdf_extraction_truncated: false,
+    pdf_extraction_reason: null,
+  });
+}
+
+const GWELUP_LIKE_ORDER = {
+  claim: "MLB-41563",
+  po: "PO-66388",
+  subtotal: "1,845.00",
+  gst: "184.50",
+  total: "2,029.50",
+  receivedAt: "2026-07-20T02:55:22.000Z",
+};
+
+function runRestorationScan(
+  store: Store,
+  approve: (client: any, body: any) => Promise<any>,
+  followUp: ((landing: any) => Promise<unknown>) | null,
+  options: { advanceDrafts?: boolean; nowIso?: string } = {},
+) {
+  return runDeterministicIntake(fakeClient(store), {
+    dryRun: false,
+    days: 30,
+    nowIso: options.nowIso ?? REPAIR_NOW,
+    maxCases: 10,
+    selectionMode: "full_open",
+    approveDraft: approve,
+    ...(options.advanceDrafts === false ? { advanceDrafts: false } : {}),
+    ...(followUp ? { restorationPoApproval: { followUp } } : {}),
+  });
+}
+
+Deno.test("restoration po: replay: the builder's approval order on an open restoration job lands on it and is followed up, never a second job or draft", async () => {
+  const store = repairIntakeStore();
+  const job = seedRestorationJob(store, { id: "job-gwelup", jobNumber: "SWRESTO-990784", claim: "MLB-41563", po: "PO-66000" });
+  pushMlbRestorationOrder(store, "gwelup-approval", GWELUP_LIKE_ORDER);
+  const approver = intakeApprover(store);
+  const landings: any[] = [];
+  const report = await runRestorationScan(store, approver.approve, async (landing) => {
+    landings.push(landing);
+  });
+  assertEquals(report.totals.cases_failed, 0);
+  assertEquals(report.totals.jobs_created, 0);
+  assertEquals(report.totals.drafts_created, 0);
+  assertEquals(approver.bodies.length, 0);
+  assertEquals(store.jobs.length, 1);
+  assertEquals(store.makesafe_intake_drafts.length, 0);
+  // The job's own order stays its purchase order; this one is listed beside it.
+  assertEquals(job.metadata.builder_po_number, "PO-66000");
+  assertEquals(job.metadata.builder_additional_work_orders.length, 1);
+  assertEquals(job.metadata.builder_additional_work_orders[0].purchase_order, "PO-66388");
+  assertEquals(job.metadata.builder_additional_work_orders[0].value_ex_gst, 1845);
+  // The order's PDF is filed on the job.
+  assertEquals(workOrderDocuments(store, "job-gwelup").length, 1);
+  // One price-free landing event.
+  const events = store.job_events.filter((row: any) => row.event_type === "restoration_po_landed_on_job");
+  assertEquals(events.length, 1);
+  assertEquals(events[0].detail_json.purchase_order, "PO-66388");
+  assert(!JSON.stringify(events[0].detail_json).includes("1845"));
+  // Accounted as landed, holding no job slot.
+  assertEquals(store.makesafe_intake_cases.length, 1);
+  assertEquals(store.makesafe_intake_cases[0].job_id, null);
+  assertEquals(store.makesafe_intake_cases[0].state, "accounted_non_wo");
+  assert(String(store.makesafe_intake_cases[0].last_decision_reason).startsWith("deterministic landed_on_existing_restoration_job"));
+  // The follow-up got the order, its value and the builder's person.
+  assertEquals(landings.length, 1);
+  assertEquals(landings[0].jobId, "job-gwelup");
+  assertEquals(landings[0].purchaseOrder, "PO-66388");
+  assertEquals(landings[0].valueExGst, 1845);
+  assertEquals(landings[0].builderPerson, "Sam Coordinator");
+  assertEquals(report.restoration_po_approval?.landed_on_restoration_job, 1);
+
+  // A later scan changes nothing and follows up nothing again.
+  const again = await runRestorationScan(store, approver.approve, async (landing) => {
+    landings.push(landing);
+  }, { nowIso: "2026-07-20T12:02:00.000Z" });
+  assertEquals(again.totals.jobs_created, 0);
+  assertEquals(again.totals.drafts_created, 0);
+  assertEquals(landings.length, 1);
+  assertEquals(job.metadata.builder_additional_work_orders.length, 1);
+  assertEquals(workOrderDocuments(store, "job-gwelup").length, 1);
+});
+
+Deno.test("restoration po: a follow-up that throws never undoes the landing", async () => {
+  const store = repairIntakeStore();
+  seedRestorationJob(store, { id: "job-gwelup", jobNumber: "SWRESTO-990784", claim: "MLB-41563", po: "PO-66000" });
+  pushMlbRestorationOrder(store, "gwelup-approval", GWELUP_LIKE_ORDER);
+  const approver = intakeApprover(store);
+  const report = await runRestorationScan(store, approver.approve, () => Promise.reject(new Error("sms down")));
+  assertEquals(report.totals.cases_failed, 0);
+  assertEquals(report.restoration_po_approval?.follow_up_failed, 1);
+  assertEquals(store.makesafe_intake_cases[0].state, "accounted_non_wo");
+  assertEquals(store.makesafe_intake_drafts.length, 0);
+});
+
+Deno.test("restoration po: CONTROL: with the switch off the same order still opens a draft, as before", async () => {
+  const store = repairIntakeStore();
+  const job = seedRestorationJob(store, { id: "job-gwelup", jobNumber: "SWRESTO-990784", claim: "MLB-41563", po: "PO-66000" });
+  pushMlbRestorationOrder(store, "gwelup-approval", GWELUP_LIKE_ORDER);
+  const approver = intakeApprover(store);
+  await runRestorationScan(store, approver.approve, null, { advanceDrafts: false });
+  assertEquals(job.metadata.builder_additional_work_orders, undefined);
+  assertEquals(store.job_events.filter((row: any) => row.event_type === "restoration_po_landed_on_job").length, 0);
+  assertEquals(store.makesafe_intake_drafts.length, 1);
+});
+
+Deno.test("restoration po: the auto-file brake holds the landing: the order waits as a draft and nothing reaches the job", async () => {
+  const store = repairIntakeStore();
+  const job = seedRestorationJob(store, { id: "job-gwelup", jobNumber: "SWRESTO-990784", claim: "MLB-41563", po: "PO-66000" });
+  pushMlbRestorationOrder(store, "gwelup-approval", GWELUP_LIKE_ORDER);
+  const approver = intakeApprover(store);
+  const landings: any[] = [];
+  await runRestorationScan(store, approver.approve, async (landing) => {
+    landings.push(landing);
+  }, { advanceDrafts: false });
+  assertEquals(landings.length, 0);
+  assertEquals(job.metadata.builder_additional_work_orders, undefined);
+  assertEquals(store.makesafe_intake_drafts.length, 1);
+});
+
+Deno.test("restoration po: CONTROL: a resend of the job's own order is not landed or followed up", async () => {
+  const store = repairIntakeStore();
+  const job = seedRestorationJob(store, { id: "job-gwelup", jobNumber: "SWRESTO-990784", claim: "MLB-41563", po: "PO-66000" });
+  pushMlbRestorationOrder(store, "gwelup-first", { ...GWELUP_LIKE_ORDER, po: "PO-66000", subtotal: "0.00", gst: "0.00", total: "0.00" });
+  const approver = intakeApprover(store);
+  const landings: any[] = [];
+  await runRestorationScan(store, approver.approve, async (landing) => {
+    landings.push(landing);
+  });
+  assertEquals(landings.length, 0);
+  assertEquals(job.metadata.builder_additional_work_orders, undefined);
+  assertEquals(store.jobs.length, 1);
+});
