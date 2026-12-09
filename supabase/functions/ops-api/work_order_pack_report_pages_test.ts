@@ -118,10 +118,11 @@ Deno.test("restoration: one work order in parts, the report pages named and in t
   assertEquals(withReport.report_pages?.pages.length, 6);
   assertEquals(without.report_pages, null);
   assert(withReport.content_hash !== without.content_hash, "a new report is a new version");
-  assertEquals(packSummaryLine(withReport), "This work order, in 3 parts, 10 hours: $446.40 ex GST, super included.");
+  assertEquals(packSummaryLine(withReport), "Revision 3. Original order $88.00 plus 2 variations $358.40: revised total $446.40 ex GST, super included (10 hours).");
   assertEquals(partLabel(withReport.work_orders[0], withReport), "Inspection for the report and quote");
   assert(reportPagesLines(withReport, true)[0].includes("6 pages: recommendation and drying plan, marked-up photos and marked-up floor plan"));
-  assert(reportPagesLines(withReport, false)[0].includes("Open the report"));
+  assert(!reportPagesLines(withReport, true).join(" ").includes("not approved"));
+  assert(reportPagesLines(withReport, false)[0].includes("Open it on this job"));
   const pdf = await renderWorkOrderPackPdf(withReport, { issuedOn: "2026-12-09", reportAttached: true });
   assert(pdf.bytes.length > 1000);
 });
@@ -171,7 +172,8 @@ Deno.test("restoration: one row whose lines name parts prints each visit as a pa
     [3, "Return visit", 2, 89.6, 3],
   ]);
   assertEquals(parts[2].amount_covers, null);
-  assertEquals(packSummaryLine(pack), "This work order, in 3 parts, 10 hours: $446.40 ex GST, super included.");
+  assertEquals(packSummaryLine(pack), "Revision 2. Original order $88.00 plus 1 variation $358.40: revised total $446.40 ex GST, super included (10 hours).");
+  assertEquals(parts.map((p) => p.item), ["Original order", "Variation 1", "Variation 1"]);
   const money = { ...works, scope_items: [{ part: "Visit $50", hours: 1, description: "x" }] };
   let refused = "";
   try {
@@ -196,7 +198,8 @@ Deno.test("restoration: one running document, already-invoiced parts kept in it 
   assertEquals(packAllocated(pack), { hours: 8, ex: 358.4 });
   assertEquals(
     packSummaryLine(pack),
-    "This work order, in 3 parts, 10 hours: $446.40 ex GST, super included. Already invoiced: $88.00. Still to bill: $358.40.",
+    "Revision 3. Original order $88.00 plus 2 variations $358.40: revised total $446.40 ex GST, super included (10 hours). " +
+      "Invoiced to date $88.00, balance to bill $358.40.",
   );
   const none = await buildWorkOrderPack({ job, builder_reference: "MLR-41563", trade: { id: JEAN, name: "Jean Crous" }, rows, report });
   assert(none.content_hash !== pack.content_hash, "what is invoiced is in the version");

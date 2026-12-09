@@ -26,11 +26,14 @@ WO-SWRESTO-261800-2 $46.40 (1 hour) = 3 hours, $134.40 ex GST, super included.
 Every part shows its own hours and amount. A row split into parts shares its
 amount out by each part's hours (cents to the last part); only a part with no
 hours makes the amount print once, on the last part. The pack is one running
-document: right under the headline, "Work order lines, as added" lists every
-part in approval order with the day it was added, its hours and amount, whether
-it is Invoiced or To bill, and a running total, then the work order total,
-what is already invoiced (non-draft, non-rejected `work order` lines on the job,
-applied to work orders in order) and what is still to bill. Each approval
+document laid out like a subcontract order with a variation register (simPRO
+contractor work orders and variations, Aconex-style registers): the first work
+order is the Original order, each later one Variation N, and the pack is
+reissued as Revision N (N = work orders so far). "Original order and
+variations" lists each with its approval day, hours, value, amount invoiced and
+a running total, then original order, approved variations, revised order total,
+invoiced to date (non-draft, non-rejected `work order` lines on the job,
+applied to work orders in order) and balance to bill. Each approval
 reissues the pack with the new part at the bottom, so every trade invoice lines
 up with its parts. Billing is unchanged: the Trade app bills the open work
 orders, which is the still-to-bill figure.

@@ -72,6 +72,10 @@ export type PackPart = {
   added_on: string | null;
   /** The trade has already invoiced this part's work order. */
   invoiced: boolean;
+  /** "Original order" for the first work order, then "Variation 1", ... */
+  item: string;
+  /** This part's work order index in the pack (0 = the original order). */
+  order_index: number;
 };
 
 function joinParts(ns: number[]): string {
@@ -87,7 +91,8 @@ export function packParts(pack: Pick<WorkOrderPack, "work_orders" | "classificat
   // One running document: every work order on the job is a line, in the
   // order it was added, whether it is still to bill or already invoiced.
   const out: PackPart[] = [];
-  for (const order of pack.work_orders) {
+  for (const [order_index, order] of pack.work_orders.entries()) {
+    const item = order_index === 0 ? "Original order" : `Variation ${order_index}`;
     const added_on = order.approved_at ? perthDay(new Date(order.approved_at)) : null;
     const invoiced = order.already_invoiced === true;
     const groups: Array<{ label: string; lines: WorkOrderPackLine[] }> = [];
@@ -137,6 +142,8 @@ export function packParts(pack: Pick<WorkOrderPack, "work_orders" | "classificat
           amount_in_part: out.length + 1,
           added_on,
           invoiced,
+          item,
+          order_index,
         });
         return;
       }
@@ -156,6 +163,8 @@ export function packParts(pack: Pick<WorkOrderPack, "work_orders" | "classificat
         amount_in_part: first + groups.length - 1,
         added_on,
         invoiced,
+        item,
+        order_index,
       });
     });
   }
@@ -190,14 +199,28 @@ export function packSummaryLine(pack: WorkOrderPack): string {
   const money = `${formatAud(pack.total_ex)} ex GST, super included.`;
   if (packIsOneWorkOrder(pack)) {
     const n = packParts(pack).length;
-    const head = `This work order${n > 1 ? `, in ${n} parts` : ""}${hours}: ${money}`;
+    void n;
+    const orders = pack.work_orders;
+    const orig = orders[0].agreed_ex;
+    const vars = orders.length - 1;
+    const varsEx = Math.round((pack.total_ex - orig) * 100) / 100;
+    const hoursNote = pack.total_hours === null ? "" : ` (${formatHours(pack.total_hours)})`;
+    const head = vars === 0
+      ? `Revision 1. Original order: ${formatAud(pack.total_ex)} ex GST, super included${hoursNote}.`
+      : `Revision ${orders.length}. Original order ${formatAud(orig)} plus ${vars} ${vars === 1 ? "variation" : "variations"} ` +
+        `${formatAud(varsEx)}: revised total ${formatAud(pack.total_ex)} ex GST, super included${hoursNote}.`;
     if (!packInvoicedOrders(pack).length) return head;
     const toBill = packAllocated(pack);
-    return `${head} Already invoiced: ${formatAud(Math.round((pack.total_ex - toBill.ex) * 100) / 100)}. ` +
-      `Still to bill: ${formatAud(toBill.ex)}.`;
+    return `${head} Invoiced to date ${formatAud(Math.round((pack.total_ex - toBill.ex) * 100) / 100)}, ` +
+      `balance to bill ${formatAud(toBill.ex)}.`;
   }
   const what = pack.work_orders.map((o) => o.label.replace(/[.\s]+$/, "")).join(", plus ");
   return `${what}${hours}: ${money}`;
+}
+
+/** Restoration: the revision is the number of work orders on it so far. */
+export function packRevision(pack: Pick<WorkOrderPack, "work_orders">): number {
+  return pack.work_orders.length;
 }
 
 /** The work order's own number: the main work order's, else the job's. */
@@ -212,9 +235,9 @@ export const WORK_ORDER_PACK_HOW_TO_INVOICE: readonly string[] = [
 ];
 
 export const ONE_WORK_ORDER_HOW_TO_INVOICE: readonly string[] = [
-  "Invoice this job in the Trade app as one work order line. It bills every part still to bill together, at the agreed amounts.",
-  "The amounts are ex GST and include super. They are what the office approved for this work.",
-  "If the work changed on site, report a variation in the app before you invoice. Do not change the amount yourself.",
+  "Invoice this job in the Trade app as one work order line. It covers the balance to bill.",
+  "Values are ex GST and include super.",
+  "If the work changes on site, raise a variation in the app and the office will add it here.",
 ];
 
 /** What the scope section says about the report pages at the back. */
@@ -223,8 +246,8 @@ export function reportPagesLines(pack: WorkOrderPack, attached: boolean): string
   if (!r) return [];
   if (!attached) {
     return [
-      "Do the works exactly as our report to the builder shows: its drying plan, marked-up photos and floor plan. " +
-      "Open the report on this job in the Trade app before you start.",
+      "Our report to the builder shows the drying plan, marked-up photos and floor plan. " +
+      "Open it on this job in the Trade app before you start.",
     ];
   }
   const headings = [...new Set(r.pages.map((p) => p.heading.toLowerCase()))];
@@ -232,8 +255,8 @@ export function reportPagesLines(pack: WorkOrderPack, attached: boolean): string
     ? `${headings.slice(0, -1).join(", ")} and ${headings[headings.length - 1]}`
     : headings[0];
   return [
-    `Do the works exactly as we told the builder. The pages at the back of this work order are copied from our report to the builder (${r.pages.length} ${r.pages.length === 1 ? "page" : "pages"}: ${list}).`,
-    "They show where we strip out and which equipment goes where. Anything not shown there or in the parts below is not approved: call the office first.",
+    `The pages at the back are copied from our report to the builder (${r.pages.length} ${r.pages.length === 1 ? "page" : "pages"}: ${list}).`,
+    "They show where to strip out and where the equipment goes.",
   ];
 }
 
@@ -280,7 +303,11 @@ export async function renderWorkOrderPackPdf(
   canvas.facts(facts.map((f) => ({ ...f, value: sanitiseText(f.value) || "-" })), 4);
 
   const one = packIsOneWorkOrder(pack);
-  canvas.section(one ? "This work order" : "What you are being paid for", 14, one ? packWorkOrderNumber(pack) : undefined);
+  canvas.section(
+    one ? "This work order" : "What you are being paid for",
+    14,
+    one ? `${packWorkOrderNumber(pack)}  |  Revision ${packRevision(pack)}` : undefined,
+  );
   canvas.lead(sanitiseText(packSummaryLine(pack)));
 
   // Restoration: the running ledger sits right under the headline.
@@ -289,62 +316,55 @@ export async function renderWorkOrderPackPdf(
     // The running ledger: every part in the order it was added, its own
     // hours and amount, whether it is invoiced, and the total after it.
     const all = packParts(pack);
-    const ledgerW = [11, 27, CONTENT_W - 11 - 27 - 15 - 22 - 20 - 25, 15, 22, 20, 25];
+    const ledgerW = [30, 22, CONTENT_W - 30 - 22 - 14 - 22 - 22 - 24, 14, 22, 22, 24];
     const ledger: TableCell[][] = [[
-      { text: "Part", bold: true, shade: true },
-      { text: "Added", bold: true, shade: true },
-      { text: "What", bold: true, shade: true },
+      { text: "Item", bold: true, shade: true },
+      { text: "Approved", bold: true, shade: true },
+      { text: "Description", bold: true, shade: true },
       { text: "Hours", bold: true, shade: true, align: "right" },
-      { text: "Amount", bold: true, shade: true, align: "right" },
-      { text: "Status", bold: true, shade: true },
+      { text: "Value", bold: true, shade: true, align: "right" },
+      { text: "Invoiced", bold: true, shade: true, align: "right" },
       { text: "Running total", bold: true, shade: true, align: "right" },
     ]];
     let running = 0;
     for (const part of all) {
       if (part.amount_ex !== null) running += Math.round(part.amount_ex * 100);
       ledger.push([
-        { text: String(part.n) },
+        { text: part.item },
         { text: part.added_on ? shortDay(part.added_on) : "-" },
         { text: sanitiseText(part.label) },
         { text: part.hours === null ? "-" : String(part.hours), align: "right" },
-        { text: part.amount_ex === null ? `in Part ${part.amount_in_part}` : formatAud(part.amount_ex), align: "right" },
-        { text: part.invoiced ? "Invoiced" : "To bill" },
+        { text: part.amount_ex === null ? "with next" : formatAud(part.amount_ex), align: "right" },
+        { text: part.invoiced && part.amount_ex !== null ? formatAud(part.amount_ex) : "-", align: "right" },
         { text: part.amount_ex === null ? "-" : formatAud(running / 100), align: "right" },
       ]);
     }
-    const blank = (n: number): TableCell[] => Array.from({ length: n }, () => ({ text: " ", shade: true }));
-    ledger.push([
-      ...blank(2),
-      { text: "Work order total (ex GST, super included)", bold: true, shade: true },
-      { text: pack.total_hours === null ? "-" : String(pack.total_hours), bold: true, align: "right" },
-      { text: formatAud(pack.total_ex), bold: true, align: "right" },
-      ...blank(2),
-    ]);
-    if (packInvoicedOrders(pack).length) {
-      const invoicedEx = Math.round((pack.total_ex - allocatedTop.ex) * 100) / 100;
-      const invoicedH = pack.total_hours !== null && allocatedTop.hours !== null
-        ? Math.round((pack.total_hours - allocatedTop.hours) * 100) / 100
-        : null;
-      ledger.push([
-        { text: " " }, { text: " " }, { text: "Already invoiced" },
-        { text: invoicedH === null ? "-" : String(invoicedH), align: "right" },
-        { text: formatAud(invoicedEx), align: "right" }, { text: " " }, { text: " " },
-      ]);
-      ledger.push([
-        ...blank(2), { text: "Still to bill", bold: true, shade: true },
-        { text: allocatedTop.hours === null ? "-" : String(allocatedTop.hours), bold: true, align: "right" },
-        { text: formatAud(allocatedTop.ex), bold: true, align: "right" }, ...blank(2),
-      ]);
-    }
-    canvas.section("Work order lines, as added", canvas.tableHeight(ledgerW, ledger) + 10);
-    canvas.paragraph("Every part of this work order, in the order it was added. Each time the office adds to it, this work order is reissued with the new part at the bottom. Match each invoice to its parts here.");
+    const blank = (n: number, shade = true): TableCell[] => Array.from({ length: n }, () => ({ text: " ", shade }));
+    const money = (label: string, value: number, strong: boolean): TableCell[] => [
+      ...blank(2, strong),
+      { text: label, bold: strong, shade: strong },
+      { text: " ", shade: strong },
+      { text: formatAud(value), bold: strong, align: "right" },
+      ...blank(2, strong),
+    ];
+    const origEx = pack.work_orders[0].agreed_ex;
+    ledger.push(money("Original order", origEx, false));
+    ledger.push(money("Approved variations", Math.round((pack.total_ex - origEx) * 100) / 100, false));
+    ledger.push(money("Revised order total (ex GST, super included)", pack.total_ex, true));
+    ledger.push(money("Invoiced to date", Math.round((pack.total_ex - allocatedTop.ex) * 100) / 100, false));
+    ledger.push(money("Balance to bill", allocatedTop.ex, true));
+    canvas.section("Original order and variations", canvas.tableHeight(ledgerW, ledger) + 10);
+    canvas.paragraph(
+      "Each new piece of work on this job is added here as a variation, and this work order is reissued as the next revision. " +
+        "Your invoices are matched against these lines.",
+    );
     canvas.table(ledgerW, ledger, { header: true });
     canvas.gap(2);
   }
 
   const scopeLines = reportPagesLines(pack, options.reportAttached === true);
   if (scopeLines.length) {
-    canvas.section("Scope of works: what we told the builder", 24);
+    canvas.section("Scope of works", 24);
     canvas.paragraph(sanitiseText(scopeLines.join("\n\n")));
   }
 
@@ -385,7 +405,7 @@ export async function renderWorkOrderPackPdf(
         ? null
         : part.amount_covers
         ? `Amount for ${part.amount_covers.toLowerCase()} (ex GST, super included)`
-        : "Amount for this part (ex GST, super included)";
+        : `Value of this ${part.order_index === 0 ? "order" : "variation"} (ex GST, super included)`;
       const { widths, rows } = scopeTable(part.lines, amountLabel, part.amount_ex);
       if (part.amount_ex === null && part.hours !== null) {
         rows.push([
@@ -398,7 +418,7 @@ export async function renderWorkOrderPackPdf(
         part.invoiced ? "Invoiced" : "",
       ].filter(Boolean).join("  |  ");
       canvas.section(
-        sanitiseText(`Part ${part.n}${all.length > 1 ? ` of ${all.length}` : ""}  |  ${part.label}`),
+        sanitiseText(`${part.item}  |  ${part.label}`),
         Math.min(canvas.tableHeight(widths, rows) + 10, 60),
         note || undefined,
       );
@@ -440,7 +460,7 @@ export async function renderWorkOrderPackPdf(
 
   const how = one
     ? [
-      `Invoice this work order in the Trade app as one work order line: ${formatAud(allocated.ex)} ex GST for every part still to bill.`,
+      `Invoice this job in the Trade app as one work order line for the balance to bill: ${formatAud(allocated.ex)} ex GST.`,
       ...ONE_WORK_ORDER_HOW_TO_INVOICE.slice(1),
     ]
     : WORK_ORDER_PACK_HOW_TO_INVOICE;
