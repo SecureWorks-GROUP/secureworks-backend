@@ -3,6 +3,7 @@
 // embedded client signature PNG, AWST timestamp, and SHA-256 integrity hash.
 // Never uses em dashes or en dashes; all copy is ASCII-safe for jsPDF Helvetica.
 
+import { REPORT_COMPANY } from './report_design.ts'
 export interface JobWaiverPdfInput {
   waiverId: string
   waiverType: string
@@ -111,13 +112,13 @@ export async function renderJobWaiverPdf(input: JobWaiverPdfInput): Promise<Rend
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(14)
     doc.setTextColor('#FFFFFF')
-    doc.text('SecureWorks Group', marginX, 14)
+    doc.text(REPORT_COMPANY.name, marginX, 14)
 
     doc.setFont('helvetica', 'normal')
     doc.setFontSize(8.5)
     doc.setTextColor('#D8E2E8')
-    doc.text('ABN 64 689 223 416 | 15 Utah Gr, Joondalup WA 6027', marginX, 20)
-    doc.text('admin@secureworkswa.com.au | +61 489 267 771', marginX, 24.5)
+    doc.text(`ABN ${REPORT_COMPANY.abn} | ${REPORT_COMPANY.address}`, marginX, 20)
+    doc.text(`${REPORT_COMPANY.email} | ${REPORT_COMPANY.phone}`, marginX, 24.5)
 
     doc.setFont('helvetica', 'bold')
     doc.setFontSize(9)
