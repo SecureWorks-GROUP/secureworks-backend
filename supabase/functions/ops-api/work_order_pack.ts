@@ -73,6 +73,10 @@ export type WorkOrderPackInput = {
   /** Restoration: the report pages that show the works (strip-out and
    *  equipment placement), attached at the back of the PDF. */
   report?: ReportPlacementPages | null;
+  /** Restoration: what this trade has already invoiced on the job's work
+   *  orders (ex GST, live invoices only). Work orders are billed in order,
+   *  so the earliest ones this covers read as already invoiced. */
+  invoiced_ex?: number | null;
 };
 
 export type WorkOrderPackLine = {
@@ -97,6 +101,8 @@ export type WorkOrderPackOrder = {
   instructions: string | null;
   hours: number | null;
   agreed_ex: number;
+  /** Restoration: this trade has already invoiced it (earlier work). */
+  already_invoiced?: true;
 };
 
 export type WorkOrderPack = {
@@ -117,6 +123,10 @@ export type WorkOrderPack = {
   /** Restoration only: the pages of the report we sent the builder that are
    *  attached to this work order (work_order_pack_report_pages.ts). */
   report_pages: ReportPlacementPages | null;
+  /** Restoration: the work not yet invoiced, which is what this work order
+   *  now allocates (null when nothing is already invoiced). */
+  new_hours?: number | null;
+  new_ex?: number;
   content_hash: string;
 };
 
@@ -276,6 +286,23 @@ export async function buildWorkOrderPack(input: WorkOrderPackInput): Promise<Wor
 
   // The pack's classification is its main work order's, else the first's.
   const classification = (orders.find((o) => o.main) || orders[0])?.classification || jobClassification;
+
+  // Restoration: work already invoiced is shown apart from what this work
+  // order allocates now. Trades bill work orders in order, so the invoiced
+  // amount covers the earliest ones; a part is marked only when wholly covered.
+  const invoicedEx = classification === "restoration" ? num(input.invoiced_ex) : null;
+  let anyInvoiced = false;
+  if (invoicedEx !== null && invoicedEx > 0) {
+    let left = Math.round(invoicedEx * 100);
+    for (const o of orders) {
+      const cents = Math.round(o.agreed_ex * 100);
+      if (cents > left) break;
+      left -= cents;
+      o.already_invoiced = true;
+      anyInvoiced = true;
+    }
+  }
+  const fresh = orders.filter((o) => !o.already_invoiced);
   const builderWork = BUILDER_CLASSIFICATIONS.has(classification);
   const body = {
     schema: WORK_ORDER_PACK_SCHEMA,
@@ -292,6 +319,12 @@ export async function buildWorkOrderPack(input: WorkOrderPackInput): Promise<Wor
     total_hours: orders.some((o) => o.hours === null) ? null : sumHours(orders.map((o) => o.hours)),
     total_ex: money(orders.reduce((sum, o) => sum + Math.round(o.agreed_ex * 100), 0) / 100),
     amount_basis: "ex_gst_super_included" as const,
+    ...(anyInvoiced
+      ? {
+        new_hours: fresh.some((o) => o.hours === null) ? null : sumHours(fresh.map((o) => o.hours)),
+        new_ex: money(fresh.reduce((sum, o) => sum + Math.round(o.agreed_ex * 100), 0) / 100),
+      }
+      : {}),
     report_pages: classification === "restoration" && input.report?.pages?.length
       ? {
         document_id: String(input.report.document_id),

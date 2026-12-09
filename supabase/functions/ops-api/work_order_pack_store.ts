@@ -53,6 +53,38 @@ export function approvedWorksPo(metadata: any): string | null {
   return null;
 }
 
+/** Invoices that do not count as billed: a draft, or one the office rejected. */
+const NOT_BILLED_STATUSES = new Set(["draft", "ops-reject"]);
+const WORK_ORDER_LINE = /^work[ _]order$/i;
+
+/** What this trade has invoiced against this job's work orders (ex GST).
+ *  Unreadable is null: the pack then marks nothing as invoiced. */
+export async function readTradeWorkOrderInvoicedEx(
+  client: any,
+  jobId: string,
+  tradeId: string,
+): Promise<number | null> {
+  try {
+    const { data, error } = await client.from("trade_invoice_lines")
+      .select("line_type, line_total_ex, trade_invoices!inner(user_id, status)")
+      .eq("job_id", jobId)
+      .eq("trade_invoices.user_id", tradeId);
+    if (error || !Array.isArray(data)) return null;
+    let cents = 0;
+    for (const row of data) {
+      const inv = Array.isArray(row?.trade_invoices) ? row.trade_invoices[0] : row?.trade_invoices;
+      if (!inv || String(inv.user_id) !== String(tradeId)) continue;
+      if (NOT_BILLED_STATUSES.has(String(inv.status || "").toLowerCase())) continue;
+      if (!WORK_ORDER_LINE.test(String(row.line_type || "").trim())) continue;
+      const n = Number(row.line_total_ex);
+      if (Number.isFinite(n)) cents += Math.round(n * 100);
+    }
+    return cents / 100;
+  } catch {
+    return null;
+  }
+}
+
 export async function readWorkOrderPack(
   client: any,
   args: { jobId: string; tradeId: string; orgId?: string | null; resolveReport?: WorkOrderPackReportResolver },
@@ -103,6 +135,13 @@ export async function readWorkOrderPack(
     );
   }
 
+  // Restoration: what this trade has already invoiced on the job's work
+  // orders, so earlier work (the inspection) shows apart from the new work.
+  let invoicedEx: number | null = null;
+  if (resolveWorkOrderClassification(null, jobView) === "restoration") {
+    invoicedEx = await readTradeWorkOrderInvoicedEx(client, jobId, tradeId);
+  }
+
   const pack = await buildWorkOrderPack({
     job: {
       id: String(job.id),
@@ -117,6 +156,7 @@ export async function readWorkOrderPack(
     trade: { id: tradeId, name: trade.data.name ?? null },
     rows: rows as WorkOrderPackRow[],
     report: report?.meta ?? null,
+    invoiced_ex: invoicedEx,
   });
   if (report && pack.report_pages) REPORT_BYTES.set(pack, report.bytes);
   return pack;

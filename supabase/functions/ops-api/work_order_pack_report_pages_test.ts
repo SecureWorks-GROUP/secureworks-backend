@@ -118,7 +118,7 @@ Deno.test("restoration: one work order in parts, the report pages named and in t
   assertEquals(withReport.report_pages?.pages.length, 6);
   assertEquals(without.report_pages, null);
   assert(withReport.content_hash !== without.content_hash, "a new report is a new version");
-  assertEquals(packSummaryLine(withReport), "One work order for the whole job, in 3 parts, 10 hours: $446.40 ex GST, super included.");
+  assertEquals(packSummaryLine(withReport), "This work order, in 3 parts, 10 hours: $446.40 ex GST, super included.");
   assertEquals(partLabel(withReport.work_orders[0], withReport), "Inspection for the report and quote");
   assert(reportPagesLines(withReport, true)[0].includes("6 pages: recommendation and drying plan, marked-up photos and marked-up floor plan"));
   assert(reportPagesLines(withReport, false)[0].includes("Open the report"));
@@ -151,7 +151,7 @@ Deno.test("restoration: the purchase order is the one that approved the works", 
   assertEquals(approvedWorksPo(null as any), null);
 });
 
-Deno.test("restoration: one row whose lines name parts prints each visit as a part, the amount once", async () => {
+Deno.test("restoration: one row whose lines name parts prints each visit as a part with its own amount", async () => {
   const { packParts } = await import("./work_order_pack_render.ts");
   const works: WorkOrderPackRow = {
     id: "aaaaaaaa-0000-4000-8000-000000000001", kind: "additional", status: "approved", wo_number: "WO-SWRESTO-261784-2",
@@ -167,11 +167,11 @@ Deno.test("restoration: one row whose lines name parts prints each visit as a pa
   const parts = packParts(pack);
   assertEquals(parts.map((p) => [p.n, p.label, p.hours, p.amount_ex, p.amount_in_part]), [
     [1, "Inspection for the report and quote", 2, 88, 1],
-    [2, "Works visit", 6, null, 3],
-    [3, "Return visit", 2, 358.4, 3],
+    [2, "Works visit", 6, 268.8, 2],
+    [3, "Return visit", 2, 89.6, 3],
   ]);
-  assertEquals(parts[2].amount_covers, "Parts 2 and 3");
-  assertEquals(packSummaryLine(pack), "One work order for the whole job, in 3 parts, 10 hours: $446.40 ex GST, super included.");
+  assertEquals(parts[2].amount_covers, null);
+  assertEquals(packSummaryLine(pack), "This work order, in 3 parts, 10 hours: $446.40 ex GST, super included.");
   const money = { ...works, scope_items: [{ part: "Visit $50", hours: 1, description: "x" }] };
   let refused = "";
   try {
@@ -180,4 +180,19 @@ Deno.test("restoration: one row whose lines name parts prints each visit as a pa
     refused = e.code;
   }
   assertEquals(refused, "money_in_text");
+});
+
+Deno.test("restoration: work the trade already invoiced is earlier work, outside this work order's total", async () => {
+  const { packParts, packInvoicedOrders, packAllocated } = await import("./work_order_pack_render.ts");
+  const pack = await buildWorkOrderPack({
+    job, builder_reference: "MLR-41563", trade: { id: JEAN, name: "Jean Crous" }, rows, report, invoiced_ex: 88,
+  });
+  assertEquals(packInvoicedOrders(pack).map((o) => o.wo_number), ["WO-SWRESTO-261784"]);
+  assertEquals(packParts(pack).map((p) => [p.n, p.hours, p.amount_ex]), [[1, 6, 268.8], [2, 2, 89.6]]);
+  assertEquals(packAllocated(pack), { hours: 8, ex: 358.4 });
+  assertEquals(packSummaryLine(pack), "This work order, in 2 parts, 8 hours: $358.40 ex GST, super included.");
+  const none = await buildWorkOrderPack({ job, builder_reference: "MLR-41563", trade: { id: JEAN, name: "Jean Crous" }, rows, report });
+  assert(none.content_hash !== pack.content_hash, "what is invoiced is in the version");
+  const pdf = await renderWorkOrderPackPdf(pack, { issuedOn: "2026-12-09", reportAttached: true });
+  assert(pdf.bytes.length > 1000);
 });

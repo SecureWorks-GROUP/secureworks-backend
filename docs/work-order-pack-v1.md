@@ -23,6 +23,15 @@ WO-SWRESTO-261800-2 $46.40 (1 hour) = 3 hours, $134.40 ex GST, super included.
 
 ## Restoration: one work order in parts, with the report's pages
 
+Every part shows its own hours and amount. A row split into parts shares its
+amount out by each part's hours (cents to the last part); only a part with no
+hours makes the amount print once, on the last part. Work order amounts the
+trade has already invoiced on the job (non-draft, non-rejected `work order`
+lines, applied in order) are earlier work: they print in their own section,
+"Earlier work on this job, already invoiced", outside the parts and outside
+"This work order"'s total, so the headline is what is allocated now. Billing is
+unchanged: the Trade app bills the open work orders, which is that total.
+
 Owner's word, 9 Dec 2026 (Gwelup): the trade's scope must carry the placement
 photos from the report we sent the builder, "so he knows exactly what we told
 mlb we would do. Where we would strip out and what equipment we would put
