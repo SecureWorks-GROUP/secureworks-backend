@@ -1728,6 +1728,18 @@ Tests: `restoration_intake_test.ts`, `restoration_workflow_test.ts`,
 `restoration_workflow_store_test.ts`, the SWRESTO cases in
 `makesafe_intake_auto_allocate_test.ts`.
 
+## A Builder's Order On An Open Restoration Job Lands On It
+
+Behind `feature_flags.restoration_po_approval_auto_v1` (seeded off),
+`restoration_po_approval.ts` lands a builder's new purchase order on the open
+restoration job of its claim (never a second job or draft; case accounted like
+the repair landing, never `job_id`), records the approval only when the order
+matches the CURRENT sent quote to the cent, moves the job to Works, approves the
+trade's work order drafted at quote time and texts the trade; the owner is
+texted either way. The work order is drafted by `restoration_save_quote`, one
+`additional` row in two parts, and its words carry no money. Contract:
+`docs/restoration-po-approval-v1.md`. Scan tests are named `restoration po: ...`.
+
 ## Repair Mints As A Real SWR- Job Type, Supervised, With No Backfill
 
 `jobs.type = 'repair'` with SWR- numbering is live (PR #771, deployed 2026-08-28;

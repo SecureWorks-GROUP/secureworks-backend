@@ -349,6 +349,7 @@ import {
   getRestorationPlan,
   isRestorationCard,
   isRestorationQuoteDocument,
+  loadRestorationJob,
   markRestorationQuoteSentAction,
   saveRestorationQuoteAction,
   setRestorationPlanAction,
@@ -366,6 +367,13 @@ import {
   runRestorationInspectionIntake,
 } from './restoration_intake_inspection.ts'
 import { bookRestorationVisit, RestorationVisitRefusal } from './restoration_visit_booking.ts'
+import {
+  afterRestorationQuoteApproved,
+  draftRestorationQuoteWorkOrder,
+  followUpRestorationPurchaseOrder,
+  restorationPoApprovalEnabled,
+  type RestorationPoLanding,
+} from './restoration_po_approval.ts'
 import {
   AdditionalWorkOrderError,
   addJobWorkOrderAction,
@@ -27522,8 +27530,20 @@ export async function dispatchRestorationAction(
     if (method !== 'POST') return json({ error: `${action} requires POST`, code: 'method_not_allowed' }, 405)
     switch (action) {
       case 'restoration_set_plan': return json(await setRestorationPlanAction(client, body, caller))
-      case 'restoration_save_quote':
-        return json(await saveRestorationQuoteAction(client, body, caller, { persistPdf: persistMakesafeDocumentPdfBytes }))
+      case 'restoration_save_quote': {
+        const result: any = await saveRestorationQuoteAction(client, body, caller, { persistPdf: persistMakesafeDocumentPdfBytes })
+        // Owner, 9 Dec 2026: the trade's work order is drafted at quote time
+        // (restoration_po_approval.ts). A draft only: nothing approved or sent.
+        const jobId = result?.job?.id
+        if (jobId && !result?.dry_run && result?.quote && await restorationPoApprovalEnabled(client)) {
+          try {
+            result.trade_work_order = await draftRestorationQuoteWorkOrder(client, String(jobId), result.quote)
+          } catch (e: any) {
+            result.trade_work_order = { state: 'skipped', reason: String(e?.message || e) }
+          }
+        }
+        return json(result)
+      }
       case 'restoration_mark_quote_sent': {
         const result: any = await markRestorationQuoteSentAction(client, body, caller)
         const jobId = result?.job?.id
@@ -27541,6 +27561,14 @@ export async function dispatchRestorationAction(
           result.board_stage = await advanceRestorationStageAfter(
             client, String(jobId), 'quote_approved', caller.label || 'restoration action',
           )
+          // Owner, 9 Dec 2026: an approved quote approves the trade's work
+          // order drafted with it and texts him; no work order texts the owner.
+          if (await restorationPoApprovalEnabled(client)) {
+            result.trade_work_order = await afterRestorationQuoteApproved(client, String(jobId), result.quote, {
+              sendSms: (phone, message, recipient) =>
+                sendSmsViaGhlWithReceipt(phone, message, undefined, recipient),
+            })
+          }
         }
         return json(result)
       }
@@ -36382,6 +36410,35 @@ function deterministicScanApprovalBody(
   }
 }
 
+// A builder's order that approves a restoration quote (restoration_po_approval.ts,
+// owner 9 Dec 2026). Read once per run; off, missing or unreadable passes
+// nothing, so the run's options are exactly what they were.
+const RESTORATION_PO_CALLER: RestorationCaller = {
+  label: 'agent:restoration-po-approval',
+  userId: null,
+  orgId: null,
+}
+async function restorationPoApprovalRunOption(client: any): Promise<Record<string, unknown>> {
+  if (!await restorationPoApprovalEnabled(client)) return {}
+  return {
+    restorationPoApproval: {
+      followUp: (landing: RestorationPoLanding) =>
+        followUpRestorationPurchaseOrder(client, landing, {
+          loadJob: async (jobId: string) => {
+            const loaded = await loadRestorationJob(client, { job_id: jobId }, RESTORATION_PO_CALLER)
+            return { job: loaded.job, detail: loaded.detail, plan: loaded.plan }
+          },
+          recordDecision: (decisionBody: Record<string, unknown>) =>
+            decideRestorationQuoteAction(client, decisionBody, RESTORATION_PO_CALLER),
+          advanceStage: (jobId: string) =>
+            advanceRestorationStageAfter(client, jobId, 'quote_approved', RESTORATION_PO_CALLER.label || 'restoration PO approval'),
+          sendSms: (phone: string, message: string, recipient: InternalSmsRecipient) =>
+            sendSmsViaGhlWithReceipt(phone, message, undefined, recipient),
+        }),
+    },
+  }
+}
+
 async function scanSesMakesafes(
   client: any,
   deps: StandingScanDeps = {},
@@ -36421,6 +36478,7 @@ async function scanSesMakesafes(
       applyDeterministicBuilderCancellation(client, command),
     notifyPhysicalJob: notifyMintedDeterministicPhysicalJob,
     ...(repairAutoIntake ? { repairAutoIntake: true } : {}),
+    ...(await restorationPoApprovalRunOption(client)),
   })
 }
 
@@ -36477,6 +36535,7 @@ async function scanFreshMakesafeSource(
       applyDeterministicBuilderCancellation(client, command),
     notifyPhysicalJob: notifyMintedDeterministicPhysicalJob,
     ...(repairAutoIntake ? { repairAutoIntake: true } : {}),
+    ...(await restorationPoApprovalRunOption(client)),
   })
   const { data: pendingDraft, error: pendingDraftError } = await client
     .from('makesafe_intake_drafts')
