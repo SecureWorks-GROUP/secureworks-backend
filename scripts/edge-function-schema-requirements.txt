@@ -1406,3 +1406,26 @@ ai-call-followup|supabase/migrations/20261204100000_ai_call_followups.sql|constr
 ops-api|supabase/migrations/20261207150000_work_order_classification.sql|column|work_orders.classification
 ops-api|supabase/migrations/20261207150000_work_order_classification.sql|table|work_order_pack_issues
 ops-api|supabase/migrations/20261207150000_work_order_classification.sql|function|work_order_classification_for_job
+# On-site job waivers (Trade/Crew App + Ops).
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|table|job_waivers
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.id
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.org_id
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.job_id
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.waiver_type
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.title
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.clauses_json
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.custom_notes
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.signer_name
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.signer_role
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.acknowledged
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.signature_storage_path
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.signature_media_id
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.document_id
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.pdf_url
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.content_sha256
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.capture_request_id
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.captured_by
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.captured_by_name
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|column|job_waivers.signed_at
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|index|idx_job_waivers_org_job_signed
+ops-api|supabase/migrations/20261209150000_job_waivers.sql|index|idx_job_waivers_signature_media_id

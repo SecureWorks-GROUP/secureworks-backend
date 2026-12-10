@@ -29,12 +29,22 @@ export async function signatureMediaDeleteRefusal(
         message: 'This signature is a client sign-off and cannot be deleted',
       }
     }
+    const { data: waiverData, error: waiverErr } = await client.from('job_waivers')
+      .select('id').in('signature_media_id', ids).limit(1)
+    if (waiverErr) throw waiverErr
+    if (Array.isArray(waiverData) && waiverData.length > 0) {
+      return {
+        status: 409,
+        code: 'signature_signed_off',
+        message: 'This signature is on a signed job waiver and cannot be deleted',
+      }
+    }
     return null
   } catch (_e) {
     return {
       status: 503,
       code: 'signoff_check_failed',
-      message: 'This signature could not be checked against client sign-offs, so it was not deleted',
+      message: 'This signature could not be checked against client sign-offs or waivers, so it was not deleted',
     }
   }
 }

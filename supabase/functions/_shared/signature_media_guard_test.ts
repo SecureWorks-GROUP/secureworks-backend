@@ -62,3 +62,35 @@ Deno.test('signature guard: a thrown read refuses 503', async () => {
   const refusal = await signatureMediaDeleteRefusal(client, [{ id: 'm1', phase: 'signature' }])
   assertEquals(refusal?.status, 503)
 })
+
+Deno.test('signature guard: a signature on a job waiver is refused 409', async () => {
+  const reads: Array<{ table: string; ids: string[] }> = []
+  const client = {
+    from(table: string) {
+      return {
+        select(_cols: string) {
+          return {
+            in(_col: string, ids: string[]) {
+              reads.push({ table, ids })
+              return {
+                limit(_n: number) {
+                  return Promise.resolve({
+                    data: table === 'job_waivers' ? [{ id: 'w1' }] : [],
+                    error: null,
+                  })
+                },
+              }
+            },
+          }
+        },
+      }
+    },
+  }
+  const refusal = await signatureMediaDeleteRefusal(client, [{ id: 'm9', phase: 'signature' }])
+  assertEquals(refusal?.status, 409)
+  assertEquals(refusal?.code, 'signature_signed_off')
+  assertEquals(reads, [
+    { table: 'job_client_signoffs', ids: ['m9'] },
+    { table: 'job_waivers', ids: ['m9'] },
+  ])
+})
