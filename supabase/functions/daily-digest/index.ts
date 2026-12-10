@@ -19,6 +19,17 @@ import { isSupplierPricedDefault, NON_SUPPLIER_PRICED_CATEGORY_FILTER } from '..
 import { verifyServiceCredential } from '../_shared/service_credential.ts'
 import { digestMode, isMondayPerth, storedDigestBody } from './digest_mode.ts'
 import { pickCompletionPackJobs } from './completion_pack_pick.ts'
+import { readTradeVisibilityGaps, type TradeVisibilityGap } from '../ops-api/trade_booking_visibility.ts'
+
+/** Perth calendar day (UTC+8, no daylight saving). */
+function perthDay(at: Date): string {
+  return new Date(at.getTime() + 8 * 3600_000).toISOString().slice(0, 10)
+}
+
+/** One open card per job, trade and problem. */
+export function tradeVisibilityAnnotationRef(gap: Pick<TradeVisibilityGap, 'job_id' | 'user_id' | 'problem'>): string {
+  return `digest:trade_visibility:${gap.job_id}:${gap.user_id}:${gap.problem}`
+}
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || ''
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || ''
@@ -3346,6 +3357,64 @@ async function createDailyAnnotations(sb: any, digest: any) {
     }
   } catch (e) {
     console.log('[daily-digest] price drift annotation failed:', (e as Error).message)
+  }
+
+  // ── Trade cannot see their work (owner, 10 Dec 2026) ──
+  // A trade with an approved work order on an open job but no booking they
+  // can see (none, or only a tentative one off restoration), or a restoration
+  // job still waiting for its visit date. Words only: the trade's money stays
+  // off this card (trade_booking_visibility.ts). Resolved below once fixed.
+  let tradeGapRefs: Set<string> | null = null
+  try {
+    const gaps = await readTradeVisibilityGaps(sb, { today: perthDay(now), orgId: DEFAULT_ORG_ID })
+    tradeGapRefs = new Set()
+    for (const gap of gaps) {
+      const ref = tradeVisibilityAnnotationRef(gap)
+      tradeGapRefs.add(ref)
+      await upsertAnn({
+        org_id: DEFAULT_ORG_ID,
+        entity_type: 'job',
+        entity_id: gap.job_id,
+        ui_location: 'job_overview',
+        annotation_type: 'trade_cannot_see_work',
+        category: 'operational',
+        title: gap.problem === 'needs_date'
+          ? `${gap.trade_name || 'Trade'}: visit not dated yet`
+          : `${gap.trade_name || 'Trade'} can't see this job in the Trade app`,
+        body: gap.line,
+        structured_data: gap,
+        response_type: 'choice',
+        response_options: [
+          { value: 'book_visit', label: 'Book the visit', style: 'primary' },
+          { value: 'dismiss', label: 'Dismiss', style: 'ghost' },
+        ],
+        priority: gap.problem === 'needs_date' ? 65 : 80,
+        severity: gap.problem === 'needs_date' ? 'info' : 'amber',
+        source: 'daily-digest',
+        source_ref: ref,
+        confidence: 0.95,
+      })
+    }
+  } catch (e) {
+    console.log('[daily-digest] trade visibility check failed:', (e as Error).message)
+  }
+  if (tradeGapRefs) {
+    try {
+      const { data: openGapAnns } = await sb.from('ai_annotations')
+        .select('id, source_ref')
+        .eq('annotation_type', 'trade_cannot_see_work')
+        .eq('status', 'active')
+        .limit(200)
+      for (const ann of (openGapAnns || [])) {
+        if (tradeGapRefs.has(ann.source_ref)) continue
+        await sb.from('ai_annotations').update({
+          status: 'resolved', resolved_at: new Date().toISOString(),
+          resolved_by: 'auto', resolution: { value: 'auto_visible', text: 'The trade can now see the job' },
+        }).eq('id', ann.id)
+      }
+    } catch (e) {
+      console.log('[daily-digest] trade visibility cleanup failed:', (e as Error).message)
+    }
   }
 
   // ── Ghost PO Detection ──
