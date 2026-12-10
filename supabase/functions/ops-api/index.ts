@@ -380,6 +380,8 @@ import {
   approveAdditionalWorkOrderAction,
   listJobWorkOrdersAction,
 } from './job_additional_work_orders.ts'
+import { readTradeVisibilityGaps, tradeSeesOwnBooking } from './trade_booking_visibility.ts'
+import { bookTradeVisit, TradeVisitRefusal } from './trade_visit_booking.ts'
 import { RestorationWorkflowError, restorationScopeText } from './restoration_workflow.ts'
 import { readWorkOrderPack, renderWorkOrderPack, TRADE_WORK_ORDER_PACK_SWITCH } from './work_order_pack_store.ts'
 import { drainWorkOrderPackIssues } from './work_order_pack_issue.ts'
@@ -11288,6 +11290,49 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
           }
           if (error instanceof JobWorkOrderError) {
             return json({ error: error.message, code: (error as any).code }, (error as any).status || 400)
+          }
+          throw error
+        }
+      }
+      // One office step to book a trade for a visit (owner, 10 Dec 2026):
+      // the work order, a CONFIRMED booking the trade sees, one text
+      // (trade_visit_booking.ts). trade_visibility_check lists the trades who
+      // have a work order but cannot see the job (trade_booking_visibility.ts).
+      // Office only, like add_job_work_order: the work order carries an amount.
+      case 'book_trade_visit':
+      case 'trade_visibility_check': {
+        if (!_opsApiCallerIsStaffOperator(authMode, authUser) && authMode !== 'api_key') {
+          return json({ error: 'An authorised operator session is required.', code: 'operator_access_required' }, 403)
+        }
+        const read = action === 'trade_visibility_check'
+        if (req.method !== (read ? 'GET' : 'POST')) {
+          return json({ error: `${action} requires ${read ? 'GET' : 'POST'}`, code: 'method_not_allowed' }, 405)
+        }
+        const visitOrgId = authMode === 'jwt' ? authUser?.orgId || null : null
+        if (read) {
+          const gaps = await readTradeVisibilityGaps(client, { today: perthToday(), orgId: visitOrgId })
+          return json({ ok: true, count: gaps.length, gaps })
+        }
+        const visitAuth = {
+          authMode,
+          userId: authMode === 'jwt' ? authUser?.id || null : null,
+          orgId: visitOrgId,
+          relayedBy: requestActor?.actor || null,
+        }
+        try {
+          return json(await bookTradeVisit(client, body, {
+            today: perthToday(),
+            addWorkOrder: (woBody) => addJobWorkOrderAction(client, woBody, visitAuth),
+            createAssignment: (assignmentBody, options) => createAssignment(client, assignmentBody, options),
+            updateAssignment: (assignmentBody) => updateAssignment(client, assignmentBody),
+            sendText: (phone, message, jobId) => sendSmsViaGhl(phone, message, undefined, { role: 'crew', aboutJobId: jobId }),
+          }))
+        } catch (error) {
+          if (error instanceof TradeVisitRefusal) {
+            return json({ ok: false, error: error.message, code: error.code }, error.status)
+          }
+          if (error instanceof AdditionalWorkOrderError) {
+            return json({ ok: false, error: `No booking was made: ${error.message}`, code: error.code }, error.status)
           }
           throw error
         }
@@ -47996,9 +48041,11 @@ export async function myJobs(
       .eq(GHOST_EXCLUDED_COLUMN, GHOST_EXCLUDED_VALUE)
       .or(_myJobsPersonalRecencyFilter(thirtyDaysAgo.toISOString().slice(0, 10)))
       .order('scheduled_date', { ascending: true })
-    assignments = (res.data || []).filter((row: any) =>
-      String(row?.confirmation_status || '').toLowerCase() !== 'tentative'
-    )
+    // A tentative row is the office's pencilled plan and stays hidden, except
+    // on a restoration job, where intake puts the crew on as tentative and the
+    // trade must see the job to book it (trade_booking_visibility.ts, owner
+    // 10 Dec 2026).
+    assignments = (res.data || []).filter((row: any) => tradeSeesOwnBooking(row))
     error = res.error
   }
 
