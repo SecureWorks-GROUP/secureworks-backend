@@ -24,6 +24,7 @@ import {
   restorationPhase,
 } from "./restoration_workflow.ts";
 import { isLiveCrewBooking } from "./trade_booking_visibility.ts";
+import { composeSiteAddress } from "./site_address.ts";
 import {
   buildVisitNotice,
   finishedVisits,
@@ -50,9 +51,13 @@ export const RESTORATION_RETURN_REMINDER_EVENT =
 export const RESTORATION_VISIT_LOOKBACK_HOURS = 48;
 const SCAN_LIMIT = 100;
 
-/** Who hears about a finished visit: these sign-ins' phone and email, in order (owner, 11 Dec 2026). */
+/**
+ * Who hears about a finished visit: these sign-ins' phone and email, in order.
+ * Marnin only (his word, 11 Dec 2026: "alerts go to marnin not to jan"). The
+ * text goes to the phone on his users row; with none there, email only. Never
+ * the company's own SMS sender number (+61489267771), which is not a person.
+ */
 export const RESTORATION_VISIT_NOTIFY_LOGINS: readonly string[] = [
-  "jan@secureworkswa.com.au",
   "marnin@secureworkswa.com.au",
 ];
 
@@ -352,9 +357,7 @@ function jobLine(job: any) {
     id: job.id,
     job_number: job.job_number || null,
     client_name: job.client_name || null,
-    site: [text(job.site_address), text(job.site_suburb)].filter(Boolean).join(
-      ", ",
-    ) || null,
+    site: composeSiteAddress(job.site_address, job.site_suburb) || null,
     status: job.status || null,
   };
 }

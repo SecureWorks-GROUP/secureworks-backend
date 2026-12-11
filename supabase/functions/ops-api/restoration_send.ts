@@ -90,7 +90,7 @@ function object(value: unknown): Record<string, unknown> {
 
 /** The quote number a filed quote's name carries ("... - SWMS-261709-Q1 - 64545.pdf"). */
 export function restorationQuoteNumberFromFileName(fileName: string): string {
-  const match = /\b(SW[A-Z]*-\d+-Q\d+)\b/i.exec(fileName || "");
+  const match = /\b(SW[A-Z]*-[A-Z0-9]+-Q\d+)\b/i.exec(fileName || "");
   return match ? match[1].toUpperCase() : "";
 }
 

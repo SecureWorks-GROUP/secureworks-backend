@@ -28,7 +28,12 @@ const RESTO_JOB = {
   site_suburb: "Butler",
 };
 
-function fakeClient(job: any, rows: any[], users: any[] = [{ id: JEAN, org_id: "org", name: "Jean Crous", phone: "+61400000000" }]) {
+function fakeClient(
+  job: any,
+  rows: any[],
+  users: any[] = [{ id: JEAN, org_id: "org", name: "Jean Crous", phone: "+61400000000" }],
+  workOrders: any[] | Error = [],
+) {
   const events: any[] = [];
   const client = {
     events,
@@ -52,6 +57,10 @@ function fakeClient(job: any, rows: any[], users: any[] = [{ id: JEAN, org_id: "
         },
         then(resolve: any) {
           if (table === "job_assignments") return resolve({ data: rows, error: null });
+          if (table === "work_orders") {
+            if (workOrders instanceof Error) return resolve({ data: null, error: { message: workOrders.message } });
+            return resolve({ data: workOrders.filter((x) => filters.every(([c, v]) => x[c] === v)), error: null });
+          }
           if (table === "users") {
             return resolve({ data: users.filter((x) => filters.every(([c, v]) => c === "name" ? x.name.toLowerCase() === v : x[c] === v)), error: null });
           }
@@ -253,4 +262,77 @@ Deno.test("book: refusals for a closed job and an unknown trade", async () => {
     TradeVisitRefusal,
     "No one called",
   );
+});
+
+const QUOTED_WORKS = {
+  id: "wo-quoted",
+  wo_number: "WO-SWRESTO-261800-2",
+  status: "approved",
+  title: "Restoration works",
+  assigned_user_id: JEAN,
+  kind: "additional",
+  job_id: JOB_ID,
+};
+
+Deno.test("book: the quoted works work order covers the set-up and pick-up, so no second work order", async () => {
+  for (const visit of ["setup", "pickup"]) {
+    const { deps, calls } = fakeDeps();
+    const client = fakeClient(RESTO_JOB, [], undefined, [QUOTED_WORKS]);
+    const out: any = await bookTradeVisit(client, { job_id: JOB_ID, user_id: JEAN, visit, hours: visit === "pickup" ? 2 : undefined, date: "2026-12-11" }, deps);
+    assertEquals(calls.wo.length, 0, visit);
+    assertEquals(out.work_order, null);
+    assertEquals(out.covered_by_work_order, { id: "wo-quoted", wo_number: "WO-SWRESTO-261800-2", status: "approved" });
+    assert(String(out.note).includes("No new work order: WO-SWRESTO-261800-2 (approved) already covers this visit."));
+    assert(calls.texts[0].message.includes("Your work order is on the job"));
+    assertEquals(client.events[0].detail_json.covered_by_work_order_id, "wo-quoted");
+    assertEquals(calls.create.length, 1);
+  }
+});
+
+Deno.test("book: a draft quoted works order also covers it, but the text does not promise a work order yet", async () => {
+  const { deps, calls } = fakeDeps();
+  const out: any = await bookTradeVisit(
+    fakeClient(RESTO_JOB, [], undefined, [{ ...QUOTED_WORKS, status: "draft" }]),
+    { job_id: JOB_ID, user_id: JEAN, visit: "setup", date: "2026-12-11" },
+    deps,
+  );
+  assertEquals(calls.wo.length, 0);
+  assertEquals(out.covered_by_work_order.status, "draft");
+  assert(!calls.texts[0].message.includes("Your work order"));
+});
+
+Deno.test("book: still adds one when the quoted order is someone else's, cancelled, a check-up, or work_order:true", async () => {
+  const cases: Array<[any, any[]]> = [
+    [{ visit: "setup" }, [{ ...QUOTED_WORKS, assigned_user_id: MARNIN }]],
+    [{ visit: "setup" }, [{ ...QUOTED_WORKS, status: "cancelled" }]],
+    [{ visit: "setup" }, [{ ...QUOTED_WORKS, title: "Set-up visit (6 hours, all inclusive)" }]],
+    [{ visit: "check", hours: 1 }, [QUOTED_WORKS]],
+    [{ visit: "setup", work_order: true }, [QUOTED_WORKS]],
+  ];
+  for (const [extra, wos] of cases) {
+    const { deps, calls } = fakeDeps();
+    const out: any = await bookTradeVisit(fakeClient(RESTO_JOB, [], undefined, wos), { job_id: JOB_ID, user_id: JEAN, date: "2026-12-11", ...extra }, deps);
+    assertEquals(calls.wo.length, 1, JSON.stringify(extra));
+    assertEquals(out.covered_by_work_order, null);
+  }
+});
+
+Deno.test("book: not a restoration job, the quoted works rule does not apply", async () => {
+  const { deps, calls } = fakeDeps();
+  await bookTradeVisit(
+    fakeClient({ ...RESTO_JOB, job_number: "SWF-261900", type: "fencing", metadata: {} }, [], undefined, [QUOTED_WORKS]),
+    { job_id: JOB_ID, user_id: JEAN, visit: "setup", date: "2026-12-11" },
+    deps,
+  );
+  assertEquals(calls.wo.length, 1);
+});
+
+Deno.test("book: an unreadable work order list books nothing", async () => {
+  const { deps, calls } = fakeDeps();
+  await assertRejects(
+    () => bookTradeVisit(fakeClient(RESTO_JOB, [], undefined, new Error("boom")), { job_id: JOB_ID, user_id: JEAN, visit: "setup", date: "2026-12-11" }, deps),
+    TradeVisitRefusal,
+    "could not be read",
+  );
+  assertEquals(calls.wo.length + calls.create.length + calls.update.length + calls.texts.length, 0);
 });

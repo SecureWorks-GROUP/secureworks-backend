@@ -32,6 +32,13 @@ Body: `job_id | job_number`, `user_id | trade_name`, `visit`
    inclusive (drop-off and set-up, scrape and demo, tip run); other visits need
    `hours`. Priced at `RESTORATION_TRADE_HOURLY_INC_SUPER` ($44.80, $40 + 12%
    super) unless `hourly_rate_ex` is given. A refusal here books nothing.
+   On a restoration job where the trade already holds the quoted works work
+   order (title "Restoration works", drafted with the quote, draft or
+   approved), a `setup`, `works` or `pickup` visit adds no second work order:
+   the quoted one pays for the works visit and the return visit. The answer
+   names it in `covered_by_work_order`. A `check` visit is extra and still gets
+   its own; `work_order: true` forces one. An unreadable work order list books
+   nothing.
 2. Booking: always `confirmed`. Reuses the trade's row for that day, else dates
    their undated row (and the intake's undated rows on a restoration job, as
    `book_restoration_visit` does), else creates one with no job status change

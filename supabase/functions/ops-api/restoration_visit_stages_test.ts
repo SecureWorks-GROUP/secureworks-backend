@@ -296,7 +296,7 @@ Deno.test("restoration visits: the owner's text names the job, stage and summary
   );
   assertEquals(
     n.sms,
-    'Restoration: Setup and demo visit submitted on DEMO-0001 Sampleton. 4 units placed, strip-out done, client signed. Next: Setup report, progress claim 1 and the variation invoice, then the photos email (the Gwelup 11 Dec pack). Tell Claude in RESTO: "setup DEMO-0001".',
+    'Restoration: Setup and demo visit submitted on DEMO-0001 Sampleton. 4 units placed, strip-out done, client signed. Next: Setup report and progress claim 1 (plus a variation invoice only when the builder sent a variation order), then the photos email (the Gwelup 11 Dec pack). Tell Claude in RESTO: "setup DEMO-0001".',
   );
   assertEquals(
     n.subject,
@@ -478,7 +478,7 @@ function demoTables(flagOn: boolean) {
     users: [
       {
         id: "owner-1",
-        email: "jan@secureworkswa.com.au",
+        email: "marnin@secureworkswa.com.au",
         phone: "+61400000000",
       },
       {
@@ -601,7 +601,7 @@ Deno.test("restoration visits: live sends one text and one email, once", async (
     /^\+61400000000 Restoration: Setup and demo visit submitted on DEMO-0001 Sampleton\./,
   );
   assertEquals(emails, [
-    "jan@secureworkswa.com.au DEMO-0001 Sampleton: setup and demo visit submitted",
+    "marnin@secureworkswa.com.au DEMO-0001 Sampleton: setup and demo visit submitted",
   ]);
   assertEquals(db.tables.restoration_visit_notices[0].status, "sent");
   assertEquals(
@@ -664,6 +664,13 @@ Deno.test("restoration visits: the setup trade is whoever was booked that day, e
     "SecureWorks reminder: DEMO-0001, 1 Example St, Sampleton. Day-5 readings and equipment pick-up is tomorrow (Sun 13 Dec). If it's dry, collect all the gear and do the pick-up in SecureScan. If it's still wet, leave the gear and submit a check-up visit instead.",
   );
   assert(!/\$/.test(t));
+  // The suburb is often inside site_address already: say it once (e2e test, 11 Dec).
+  const once = returnVisitReminderText(
+    { job_number: "DEMO-0001", client_name: null, site_address: "1 Example St, Sampleton", site_suburb: "Sampleton" },
+    "2026-12-13",
+    "2026-12-12",
+  );
+  assert(once.startsWith("SecureWorks reminder: DEMO-0001, 1 Example St, Sampleton. Day-5"), once);
 });
 
 Deno.test("restoration visits: setup books the day-5 visit, then the trade is reminded once on day 4", async () => {

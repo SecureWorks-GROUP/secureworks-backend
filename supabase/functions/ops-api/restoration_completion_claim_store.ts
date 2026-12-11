@@ -15,6 +15,7 @@
 
 import { builderReference, loadRestorationJob, type RestorationCaller } from "./restoration_workflow_store.ts";
 import { approvedQuote, RestorationWorkflowError } from "./restoration_workflow.ts";
+import { composeSiteAddress } from "./site_address.ts";
 import {
   completionClaim,
   completionVisitForStorage,
@@ -92,7 +93,7 @@ export async function restorationFinalClaimAction(
     );
   }
   const cv = scan.completion;
-  const site = [text(job.site_address), text(job.site_suburb)].filter(Boolean).join(", ");
+  const site = composeSiteAddress(job.site_address, job.site_suburb);
   const claim = completionClaim(quote, scan.plan, {
     job_number: text(job.job_number),
     builder_reference: builderReference(job, detail),
