@@ -94,14 +94,17 @@ export type JobWorkOrderRow = {
 };
 
 /**
- * Pure. An additional work order named for one trade (`assigned_user_id`).
- * The one ownership rule: the picker offers a trade its named work orders
- * first, and the cap (work_order_total_cap.ts, ownWorkOrderRoomEx) holds each
- * named work order for its trade. The main work order and an additional one
- * named for nobody belong to no single trade: they are the job's shared part.
+ * Pure. A work order named for one trade (`assigned_user_id`): an additional
+ * one, or the job's main one when it is named (a restoration inspection is
+ * named for the trade who does it at intake, owner 11 Dec 2026, so a second
+ * trade on the job can never bill it). The one ownership rule: the picker
+ * offers a trade its named work orders first, and the cap
+ * (work_order_total_cap.ts, ownWorkOrderRoomEx) holds each named work order
+ * for its trade. A work order named for nobody belongs to no single trade: it
+ * is the job's shared part.
  */
 export function namedWorkOrderTrade(row: Pick<JobWorkOrderRow, "kind" | "assigned_user_id">): string | null {
-  if (!row || row.kind !== "additional" || !row.assigned_user_id) return null;
+  if (!row || (row.kind !== "additional" && row.kind !== "job") || !row.assigned_user_id) return null;
   return String(row.assigned_user_id);
 }
 

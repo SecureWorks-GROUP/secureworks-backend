@@ -117,6 +117,8 @@ export function buildRestorationInspectionWorkOrder(
   agreed_labour_ex: number;
   site_address: string | null;
   special_instructions: string;
+  assigned_user_id: string;
+  trade_name: string;
 } {
   const reference = restorationInspectionReference(ctx.builderReference, ctx.builderPoNumber);
   const site = restorationInspectionSite(ctx.siteAddress, ctx.suburb);
@@ -133,6 +135,11 @@ export function buildRestorationInspectionWorkOrder(
     agreed_labour_ex: RESTORATION_INSPECTION_AGREED_EX,
     site_address: site || null,
     special_instructions: instructions,
+    // Named for the trade who does the inspection (owner, 11 Dec 2026), so
+    // on a job where a second trade comes later the inspection is never
+    // billable by them (namedWorkOrderTrade).
+    assigned_user_id: trade.id,
+    trade_name: trade.name,
   };
 }
 

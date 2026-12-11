@@ -17,6 +17,13 @@ Deno.test("pack on issue: a named additional work order is that trade's alone", 
   );
 });
 
+Deno.test("pack on issue: a main work order named for a trade (a restoration inspection) is theirs alone", () => {
+  assertEquals(
+    workOrderPackTrades({ kind: "job", assigned_user_id: JEAN }, [{ user_id: RUAN, status: "scheduled" }], users),
+    [JEAN],
+  );
+});
+
 Deno.test("pack on issue: a main work order goes to every trade on the job, never the office", () => {
   const assignments = [
     { user_id: JEAN, status: "scheduled" },

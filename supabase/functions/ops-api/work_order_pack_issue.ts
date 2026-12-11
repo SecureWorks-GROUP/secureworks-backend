@@ -62,7 +62,9 @@ export function workOrderPackTrades(
   assignments: ReadonlyArray<{ user_id?: string | null; status?: string | null; is_ghost?: boolean | null; role?: string | null }>,
   users: ReadonlyArray<{ id: string; role?: string | null }>,
 ): string[] {
-  if (wo.kind === "additional" && text(wo.assigned_user_id)) return [text(wo.assigned_user_id)];
+  if ((wo.kind === "additional" || wo.kind === "job") && text(wo.assigned_user_id)) {
+    return [text(wo.assigned_user_id)];
+  }
   const tradeIds = new Set(
     users.filter((u) => TRADE_ROLES.has(text(u.role))).map((u) => String(u.id)),
   );
