@@ -56,12 +56,22 @@ Deno.test("restoration po rules: the order must match the CURRENT sent quote to 
   );
 });
 
-Deno.test("restoration po rules: the works visit is 6 hours unless the quoted strip-out needs more", () => {
-  // Gwelup shape: $420 strip-out at $120/h = 3.5 h, +2.5 h set-up and tip run = 6 h.
+Deno.test("restoration po rules: the works visit is a fixed 3, 5 or 6 hours, never the strip-out hours", () => {
+  // Gwelup shape: strip-out plus disposal = demo and a tip run = 6 h.
   assertEquals(restorationWorksVisitHours(quote().lines), 6);
-  assertEquals(restorationWorksVisitHours([]), 6);
-  const long = [{ line_id: "a", kind: "labour", description: "Strip-out", quantity: 6.2, unit: "hr", unit_price_ex_gst: 120, line_total_ex_gst: 744 }] as any;
-  assertEquals(restorationWorksVisitHours(long), 9);
+  // Drying equipment only: 3 h.
+  const fansOnly = [{ line_id: "e", kind: "equipment", description: "Air mover (per day)", quantity: 10, unit: "day", unit_price_ex_gst: 30, line_total_ex_gst: 300 }] as any;
+  assertEquals(restorationWorksVisitHours(fansOnly), 3);
+  assertEquals(restorationWorksVisitHours([]), 3);
+  // Demo with no tip run: 5 h.
+  const demo = [{ line_id: "a", kind: "labour", description: "Strip-out", quantity: 2, unit: "hr", unit_price_ex_gst: 120, line_total_ex_gst: 240 }] as any;
+  assertEquals(restorationWorksVisitHours(demo), 5);
+  // A long strip-out with a tip run is still 6 h (it used to come out at 9 h).
+  const long = [
+    { line_id: "a", kind: "labour", description: "Strip-out", quantity: 6.2, unit: "hr", unit_price_ex_gst: 120, line_total_ex_gst: 744 },
+    { line_id: "d", kind: "disposal", description: "Debris disposal", quantity: 1, unit: "ea", unit_price_ex_gst: 180, line_total_ex_gst: 180 },
+  ] as any;
+  assertEquals(restorationWorksVisitHours(long), 6);
   assertEquals(restorationTradePay(8), 358.4);
 });
 

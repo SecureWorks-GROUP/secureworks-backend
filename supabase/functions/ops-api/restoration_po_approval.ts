@@ -69,10 +69,18 @@ export const RESTORATION_WORKS_TRADE_EMAIL = "jeancrous44@gmail.com";
 /** His rate, owner's words: "$40 an hour plus super", super 12% on top. */
 export const RESTORATION_WORKS_TRADE_RATE_EX = 40;
 export const RESTORATION_WORKS_SUPER_RATE = 0.12;
-/** Owner, 9 Dec 2026: "6 hours for the job including tip run etc and setup". */
-export const RESTORATION_WORKS_VISIT_MIN_HOURS = 6;
-/** The set-up, equipment and tip run on top of the quoted strip-out hours. */
-export const RESTORATION_WORKS_VISIT_OVERHEAD_HOURS = 2.5;
+/**
+ * The works visit is a FIXED number of hours, all inclusive (collecting the
+ * equipment, travel, set-up, leaving), owner's standard of 10 Dec 2026 and
+ * 11 Dec 2026 ("line up with those simple hours"): drying equipment only 3 h,
+ * plus any demo 5 h, plus a tip run 6 h. It never grows with the quoted
+ * strip-out; anything bigger is the owner's call on the job.
+ */
+export const RESTORATION_WORKS_FANS_ONLY_HOURS = 3;
+export const RESTORATION_WORKS_WITH_DEMO_HOURS = 5;
+export const RESTORATION_WORKS_WITH_TIP_RUN_HOURS = 6;
+/** The standard works visit (equipment, demo and tip run). */
+export const RESTORATION_WORKS_VISIT_MIN_HOURS = RESTORATION_WORKS_WITH_TIP_RUN_HOURS;
 /** Owner, 9 Dec 2026: "one return visit can be for 2 hours". */
 export const RESTORATION_RETURN_VISIT_HOURS = 2;
 /** The quote's labour rate: a strip-out saved as a lump sum is this many dollars an hour. */
@@ -310,10 +318,6 @@ export function restorationTradePay(hours: number): number {
   );
 }
 
-function roundUpHalf(hours: number): number {
-  return Math.ceil(hours * 2 - 1e-9) / 2;
-}
-
 function isStripOutLine(line: RestorationQuoteLine): boolean {
   return /strip|remove|lift|scrape|detach|demol|cut out/i.test(line.description);
 }
@@ -333,13 +337,23 @@ export function quotedStripOutHours(lines: readonly RestorationQuoteLine[]): num
   return hours;
 }
 
-/** Pure. The works visit: 6 hours, or the quoted strip-out plus set-up and tip run. */
-export function restorationWorksVisitHours(lines: readonly RestorationQuoteLine[]): number {
-  const strip = quotedStripOutHours(lines);
-  return Math.max(
-    RESTORATION_WORKS_VISIT_MIN_HOURS,
-    roundUpHalf(strip + RESTORATION_WORKS_VISIT_OVERHEAD_HOURS),
+function quoteHasDemo(lines: readonly RestorationQuoteLine[]): boolean {
+  return (lines || []).some((line) =>
+    (line.kind === "labour" || line.kind === "other") && isStripOutLine(line)
   );
+}
+
+function quoteHasTipRun(lines: readonly RestorationQuoteLine[]): boolean {
+  return (lines || []).some((line) => line.kind === "disposal" || /dispos|tip/i.test(line.description));
+}
+
+/**
+ * Pure. The works visit's fixed hours: 3 for drying equipment only, 5 with any
+ * demo, 6 with demo and a tip run. Never the quoted strip-out hours.
+ */
+export function restorationWorksVisitHours(lines: readonly RestorationQuoteLine[]): number {
+  if (!quoteHasDemo(lines)) return RESTORATION_WORKS_FANS_ONLY_HOURS;
+  return quoteHasTipRun(lines) ? RESTORATION_WORKS_WITH_TIP_RUN_HOURS : RESTORATION_WORKS_WITH_DEMO_HOURS;
 }
 
 function tradeSafe(value: string): string | null {
@@ -434,10 +448,10 @@ export function buildRestorationQuoteWorkOrder(
       builder ? `Builder: ${builder}.` : "",
       ctx.siteAddress ? `Site: ${ctx.siteAddress}.` : "",
       client ? `Call the client (${client}) to book each visit.` : "Call the client to book each visit.",
-      `Do the works exactly as quoted to the builder (${ctx.quote.quote_number}); the report with the marked-up photos and drying plan is on the job.`,
-      "Do not touch the plumbing, and do not re-plaster, paint or re-lay floor coverings: those are not approved.",
+      `The works are as quoted to the builder (${ctx.quote.quote_number}); the report with the marked-up photos and drying plan is on the job.`,
+      "Please leave the plumbing, and any re-plastering, painting or floor coverings: those are not part of this job.",
       "Take before and after photos, a photo of each unit in place, and a meter photo at each reading through the app.",
-      "Book the return visit at the end of the drying period. If readings are still high then, call the office before removing the equipment: drying longer needs the builder's approval.",
+      "Book the return visit at the end of the drying period. If readings are still high then, please give the office a call before removing the equipment, as drying longer needs the builder's approval.",
     ].filter(Boolean).join(" "),
   };
   assertNoMoneyInText(draft.title, "The title");

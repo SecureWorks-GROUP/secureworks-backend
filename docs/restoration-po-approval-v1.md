@@ -15,10 +15,11 @@ unreadable is off). Code: `supabase/functions/ops-api/restoration_po_approval.ts
 order for the job: a `kind = 'additional'` row, unapproved, assigned to Jean,
 classification `restoration`, title "Restoration works", in two parts:
 
-- Works visit: set-up, strip-out and drying equipment. 6 hours, or the quoted
-  strip-out hours plus 2.5 (set-up and tip run), rounded up to the half hour,
-  whichever is more. Strip-out is read from labour lines in hours, else from a
-  strip-out line's total at the $120 quote rate.
+- Works visit: set-up, strip-out and drying equipment. FIXED hours, all
+  inclusive (owner, 10 and 11 Dec 2026): drying equipment only 3 hours; with any
+  demo (a strip-out line on the quote) 5 hours; with demo and a tip run (a
+  disposal or tip line) 6 hours. It never grows with the quoted strip-out
+  hours; a bigger job is the owner's call.
 - Return visit: final readings and equipment pick-up. 2 hours.
 
 Pay is hours x $40 plus 12% super. The words never carry money (`assertNoMoneyInText`;
