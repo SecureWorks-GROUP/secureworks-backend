@@ -25,6 +25,7 @@
 import { bookingJobIsRestoration, isLiveCrewBooking } from "./trade_booking_visibility.ts";
 import { assertNoMoneyInText } from "./job_additional_work_orders.ts";
 import { RESTORATION_INTAKE_ASSIGNMENT_NOTE } from "./restoration_intake_inspection.ts";
+import { composeSiteAddress } from "./site_address.ts";
 
 /** Jean's restoration rate, $40 an hour plus 12% super, as every restoration work order is priced. */
 export const RESTORATION_TRADE_HOURLY_INC_SUPER = 44.8;
@@ -392,7 +393,7 @@ export async function bookTradeVisit(
     textSent = await deps.sendText(trade.phone, tradeVisitText({
       jobNumber: job.job_number || null,
       clientName: job.client_name || null,
-      site: [job.site_address, job.site_suburb].filter(Boolean).join(", "),
+      site: composeSiteAddress(job.site_address, job.site_suburb),
       date: plan.date,
       start: plan.start,
       label: plan.label,

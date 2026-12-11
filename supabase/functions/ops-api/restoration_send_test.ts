@@ -281,6 +281,9 @@ function refusalCode(error: unknown): string | undefined {
 Deno.test("restoration send: a filed quote's number is read from its file name", () => {
   assertEquals(restorationQuoteNumberFromFileName("Restoration Quote - SWMS-261709-Q1 - 64545.pdf"), "SWMS-261709-Q1");
   assertEquals(restorationQuoteNumberFromFileName("Restoration Quote - SWRESTO-261800-Q2.pdf"), "SWRESTO-261800-Q2");
+  // A job number with letters in it (the made-up SWRESTO-TEST01) still gives the quote number,
+  // so the subject never repeats the whole file name.
+  assertEquals(restorationQuoteNumberFromFileName("Restoration Quote - SWRESTO-TEST01-Q1 - MLR-TEST01.pdf"), "SWRESTO-TEST01-Q1");
   assertEquals(restorationQuoteNumberFromFileName("quote.pdf"), "");
 });
 

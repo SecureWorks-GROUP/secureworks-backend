@@ -1,3 +1,4 @@
+import { composeSiteAddress } from "./site_address.ts";
 import {
   artifactFromBytes,
   artifactFromText,
@@ -2358,16 +2359,7 @@ export function composeSesSiteAddress(
   siteAddress: unknown,
   siteSuburb: unknown,
 ): string {
-  const address = String(siteAddress || "").trim();
-  const suburb = String(siteSuburb || "").trim();
-  if (!address) return suburb;
-  if (!suburb) return address;
-  const escaped = suburb.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/\s+/g, "\\s+");
-  if (new RegExp(`(^|,)\\s*${escaped}\\s*(,|$)`, "i").test(address)) {
-    return address;
-  }
-  return `${address}, ${suburb}`;
+  return composeSiteAddress(siteAddress, siteSuburb);
 }
 
 function draftEmail(args: {

@@ -19,6 +19,8 @@
 //
 // Pure rules only: no reads, no writes. The store is restoration_visit_store.ts.
 
+import { composeSiteAddress } from "./site_address.ts";
+
 export const RESTORATION_VISIT_VERSION = "restoration-visit/v1" as const;
 
 function text(value: unknown): string {
@@ -245,7 +247,7 @@ export const RESTORATION_VISIT_STAGES: readonly RestorationVisitStage[] = [
     key: "setup",
     label: "Setup and demo",
     output:
-      "Setup report, progress claim 1 and the variation invoice, then the photos email (the Gwelup 11 Dec pack)",
+      "Setup report and progress claim 1 (plus a variation invoice only when the builder sent a variation order), then the photos email (the Gwelup 11 Dec pack)",
     invoice: true,
     optional: false,
     repeats: false,
@@ -727,8 +729,7 @@ export function returnVisitReminderText(
   today: string,
 ): string {
   const number = text(job.job_number) || "your restoration job";
-  const site = [text(job.site_address), text(job.site_suburb)].filter(Boolean)
-    .join(", ");
+  const site = composeSiteAddress(job.site_address, job.site_suburb);
   const when = returnDay === today
     ? "today"
     : `tomorrow (${dayWords(returnDay)})`;
