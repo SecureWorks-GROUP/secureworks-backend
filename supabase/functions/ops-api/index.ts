@@ -293,8 +293,13 @@ import { isFlagOn } from '../_shared/evidence/feature_flag.ts'
 import { signatureMediaDeleteRefusal } from '../_shared/signature_media_guard.ts'
 import {
   JobWaiverError,
+  cancelWaiverLinkAction,
+  createWaiverLinkAction,
   listJobWaiversAction,
+  readWaiverLinkPublicAction,
+  signWaiverLinkAction,
   submitJobWaiverAction,
+  waiverLinkJobId,
 } from './job_waivers.ts'
 import { resolveSmsFromNumber } from '../_shared/sms_from_number.ts'
 import { findLiveJobContactForGhlContact } from '../_shared/job_contact_membership.ts'
@@ -5484,6 +5489,9 @@ const OPS_API_STATIC_KEY_COMPATIBLE_ACTIONS = new Set([
   'group_work_order_public',
   'group_work_order_client_sign',
   'group_work_order_submit_feedback',
+  // Client signs a job waiver from a link. The token is the credential.
+  'waiver_link_public',
+  'waiver_link_sign',
 ])
 
 const OPS_API_PROFILE_SCOPED_JWT_ACTIONS = new Set([
@@ -13942,6 +13950,27 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
           ...body,
           share_token: body.share_token || url.searchParams.get('share_token') || url.searchParams.get('token'),
         })))
+      // Client signs a job waiver from a link (job_waivers.ts). Sends nothing.
+      case 'waiver_link_public':
+      case 'waiver_link_sign': {
+        try {
+          if (action === 'waiver_link_public') {
+            if (req.method !== 'GET') return json({ ok: false, error: 'GET required', code: 'method_not_allowed' }, 405)
+            return json(await readWaiverLinkPublicAction(client, url.searchParams.get('t') || url.searchParams.get('token') || ''))
+          }
+          if (req.method !== 'POST') return json({ ok: false, error: 'POST required', code: 'method_not_allowed' }, 405)
+          const fwd = String(req.headers.get('x-forwarded-for') || '').split(',')[0].trim()
+          return json(await signWaiverLinkAction(client, body || {}, {
+            ip: fwd || req.headers.get('x-real-ip') || null,
+            userAgent: req.headers.get('user-agent'),
+          }))
+        } catch (error) {
+          if (error instanceof JobWaiverError) {
+            return json({ ok: false, error: error.message, code: error.code }, error.status)
+          }
+          throw error
+        }
+      }
       case 'group_work_order_submit_feedback':
         return await groupWorkOrderJson(submitGroupWorkOrderFeedback(client, groupBody({
           ...body,
@@ -14266,6 +14295,8 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       case 'job_closeout_operator_qa':
       case 'job_waivers':
       case 'submit_job_waiver':
+      case 'create_waiver_link':
+      case 'cancel_waiver_link':
       case 'submit_trade_invoice':
       case 'my_trade_invoices':
       // Live trade-invoice detail + draft save — must be on this outer list so the
@@ -14724,6 +14755,36 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
                 orgId: tradeUser.orgId || DEFAULT_ORG_ID,
                 name: actorName || tradeUser.email || 'SecureWorks Group Crew',
               }))
+            } catch (error) {
+              if (error instanceof JobWaiverError) {
+                return json({ ok: false, error: error.message, code: error.code }, error.status)
+              }
+              throw error
+            }
+          }
+          // Sign by link: the technician makes a link for the client; the app
+          // hands it to the phone's share sheet. Sends nothing itself.
+          case 'create_waiver_link':
+          case 'cancel_waiver_link': {
+            if (req.method !== 'POST') return json({ ok: false, error: `${action} requires POST` }, 405)
+            const creating = action === 'create_waiver_link'
+            const jobId = creating
+              ? String(body?.job_id || body?.jobId || '').trim()
+              : String(await waiverLinkJobId(client, String(body?.link_id || '')) || '')
+            if (!jobId) {
+              return json({ ok: false, error: creating ? 'job_id required' : 'Link not found', code: creating ? 'invalid_job_id' : 'link_not_found' }, creating ? 400 : 404)
+            }
+            await assertAssignedOrMakesafeAccess(client, jobId, tradeUser.id, isDispatcher, tradeJobAccess)
+            try {
+              const actorName = await tradeDisplayName(client, tradeUser)
+              const actor = {
+                userId: tradeUser.id,
+                orgId: tradeUser.orgId || DEFAULT_ORG_ID,
+                name: actorName || tradeUser.email || 'SecureWorks Group Crew',
+              }
+              return json(creating
+                ? await createWaiverLinkAction(client, body || {}, actor)
+                : await cancelWaiverLinkAction(client, body || {}, actor))
             } catch (error) {
               if (error instanceof JobWaiverError) {
                 return json({ ok: false, error: error.message, code: error.code }, error.status)
