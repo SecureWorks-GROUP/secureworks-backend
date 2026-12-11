@@ -76,11 +76,15 @@ INV-1937 "Final invoice against work order ... Balance of the approved quote
 after part payment invoice INV-1928").
 
 The trade records the completion visit in SecureScan ("Complete the job",
-`markup.completion`): final readings (or why not), each unit collected with a
-photo or left on site with a reason, finished work photos (taken or uploaded),
-his account of the job (spoken while he works, or typed), the client's
-sign-off, Finish. The completion report carries the final claim on office
-phones; a crew phone shows no prices.
+`markup.completion`), kept simple on purpose (owner, 11 Dec 2026): five
+questions he answers out loud (what he did, is it dry, did he pick up the
+gear, anything left for others, anything the builder or client should know;
+each spoken answer is a voice note, tied to its question by
+`completion.asked` or `note.question`), then before and after photos (taken
+or uploaded, `completion.photos[].stage`), then Done. The office builds the
+report from that. Gear still on site counts as collected at this visit unless
+he says it stays (`completion.leftOnSite`). The completion report carries no
+prices; the final claim goes on its own invoice.
 
 The final claim (rule: `restoration_completion_claim.ts`, the editor's
 `completionClaim`; change both together):
@@ -100,7 +104,8 @@ optional `claim1_invoice` (e.g. `INV-1928`, used in the invoice wording).
 `dry_run` (default) returns `completion_visit`, `ready`, `not_ready_because`
 and `final_claim` (lines, totals, `invoice_lines`, `invoice_note`,
 `reference`, `checks`). A live call needs the visit finished with nothing
-missing (else 409 `completion_visit_incomplete`) and writes only
+missing: at least one answer and one after photo (else 409
+`completion_visit_incomplete`) and writes only
 `jobs.metadata.restoration_completion` (price-free) and one
 `restoration_completion_visit_recorded` job event (counts only). It moves no
 stage, never touches Xero and never sends. Refusals:

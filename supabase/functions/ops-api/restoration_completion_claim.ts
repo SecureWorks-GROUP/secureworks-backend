@@ -75,7 +75,7 @@ export interface CompletionUnit {
   id: string;
   label: string;
   type: string;
-  state: "collected" | "left_on_site" | "on_site";
+  state: "collected" | "left_on_site";
   days_on_hire: number | null;
   left_reason: string | null;
 }
@@ -95,20 +95,14 @@ export interface CompletionVisitRecord {
   collected: number;
   left_on_site: number;
   photos: number;
+  before_photos: number;
+  after_photos: number;
   notes: number;
   signoff: { method: string | null; name: string | null; role: string | null; at: string | null; signed: boolean } | null;
   strip_out_done: boolean;
   works_left_for_others: boolean;
   claim_override: Record<string, "now" | "none">;
   missing: string[];
-}
-
-function signoffOk(s: Record<string, any>): boolean {
-  const method = text(s.method);
-  if (method === "signed") return !!text(s.name) && !!text(record(s.signature).photo);
-  if (method === "phone") return !!text(s.name);
-  if (method === "none") return !!text(s.note);
-  return false;
 }
 
 /** The completion visit as the scan's plan records it, or null when there is none. Counts only. */
@@ -144,7 +138,9 @@ export function readCompletionVisit(planRaw: unknown): CompletionVisitRecord | n
       id,
       label: text(e.label),
       type: EQUIP_TYPES.has(text(e.type)) ? text(e.type) : "other",
-      state: removedBy === text(cv.id) || (removedBy && idx(removedBy) < cvIdx) ? "collected" : why ? "left_on_site" : "on_site",
+      // Gear still on site at the completion visit counts as collected there unless the tech said it stays
+      // (owner, 11 Dec 2026: the completion visit asks no equipment questions).
+      state: removedBy || !why ? "collected" : "left_on_site",
       days_on_hire: days,
       left_reason: why || null,
     });
@@ -158,13 +154,13 @@ export function readCompletionVisit(planRaw: unknown): CompletionVisitRecord | n
   const so = record(c.signoff);
   const overrides: Record<string, "now" | "none"> = {};
   for (const [lineId, g] of Object.entries(record(c.claimOverride))) if (g === "now" || g === "none") overrides[lineId] = g;
-  const photos = list(c.photos).filter((p) => !!record(p).photo).length;
+  const shots = list(c.photos).map(record).filter((p) => !!text(p.photo));
+  const photos = shots.length;
+  const beforePhotos = shots.filter((p) => text(p.stage) === "before").length;
+  // The completion visit is a few spoken questions plus before and after photos (owner, 11 Dec 2026).
   const missing: string[] = [];
-  if (units.some((u) => u.state === "on_site")) missing.push("equipment_not_collected");
-  if (!photos) missing.push("finished_work_photos");
-  if (!stripDone && text(c.worksLeft) !== "others") missing.push("strip_out_not_finished");
-  if (!notes) missing.push("no_account_of_the_work");
-  if (!signoffOk(so)) missing.push("client_signoff");
+  if (!notes) missing.push("no_answers");
+  if (photos - beforePhotos <= 0) missing.push("no_after_photos");
   return {
     version: RESTORATION_COMPLETION_VERSION,
     visit_id: text(cv.id),
@@ -180,6 +176,8 @@ export function readCompletionVisit(planRaw: unknown): CompletionVisitRecord | n
     collected: units.filter((u) => u.state === "collected").length,
     left_on_site: units.filter((u) => u.state === "left_on_site").length,
     photos,
+    before_photos: beforePhotos,
+    after_photos: photos - beforePhotos,
     notes,
     signoff: Object.keys(so).length
       ? { method: text(so.method) || null, name: text(so.name) || null, role: text(so.role) || null, at: text(so.at) || null, signed: !!text(record(so.signature).photo) }

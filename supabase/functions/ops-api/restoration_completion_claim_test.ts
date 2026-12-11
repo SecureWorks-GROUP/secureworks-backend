@@ -120,9 +120,15 @@ Deno.test("final claim: left for others, office overrides, longer hire than quot
   m.completion.completedAt = undefined;
   m.completion.signoff = null;
   m.equipment[0].removed = undefined;
+  m.equipment[1].removed = undefined;
+  m.completion.leftOnSite = { [m.equipment[1].id]: "Still drying" };
+  m.completion.photos = [{ id: "b1", photo: "data:image/png;base64,AA", stage: "before" }];
+  m.notes = [];
   const cv = readCompletionVisit(p)!;
   assertEquals(cv.complete, false);
-  assertEquals(cv.missing, ["equipment_not_collected", "client_signoff"]);
+  assertEquals(cv.missing, ["no_answers", "no_after_photos"]);
+  assertEquals([cv.units[0].state, cv.units[1].state], ["collected", "left_on_site"], "gear still on site counts as collected unless the tech said it stays");
+  assertEquals([cv.before_photos, cv.after_photos], [1, 0]);
   assertEquals(readCompletionVisit({ markup: { visits: [{ id: "v1" }] } }), null);
 });
 

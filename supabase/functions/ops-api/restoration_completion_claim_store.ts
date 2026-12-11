@@ -36,11 +36,8 @@ function record(value: unknown): Record<string, any> {
 }
 
 const MISSING_WORDS: Record<string, string> = {
-  equipment_not_collected: "equipment not marked collected or left on site",
-  finished_work_photos: "no finished work photo",
-  strip_out_not_finished: "strip-out not finished and not marked as left for others",
-  no_account_of_the_work: "no spoken or typed account of the work",
-  client_signoff: "no client sign-off",
+  no_answers: "none of the questions answered",
+  no_after_photos: "no after photo",
 };
 
 async function loadCompletionScan(
@@ -112,7 +109,7 @@ export async function restorationFinalClaimAction(
     ready,
     not_ready_because: cv.complete
       ? cv.missing.map((c) => MISSING_WORDS[c] || c)
-      : ["the trade has not tapped Finish on the completion checklist yet", ...cv.missing.map((c) => MISSING_WORDS[c] || c)],
+      : ["the trade has not tapped Done on the completion visit yet", ...cv.missing.map((c) => MISSING_WORDS[c] || c)],
     final_claim: claim,
     next_step: ready
       ? "Raise a Xero DRAFT with the final claim's invoice lines and note, then send the completion report and the invoice to the builder on the owner's yes."
