@@ -346,8 +346,14 @@ export async function loadTradeInvoiceJobModes(
     const pick = agreed
       ? pickTradeWorkOrder(ordersByJob.get(id) || [], input.tradeId, billedByJob.get(id) ?? 0)
       : null;
-    // One work order (every job before 19 Nov 2026): exactly as before.
-    const next = pick && pick.options.length > 1 ? pick.open : null;
+    // One work order (every job before 19 Nov 2026): exactly as before. A
+    // main work order named for another trade (a restoration inspection,
+    // namedWorkOrderTrade) is not this trade's: then their own work orders
+    // are offered even when there is only one, and with none of their own
+    // there is nothing to bill as a work order.
+    const multi = !!pick && (pick.options.length > 1 || pick.options.some((o) => !o.main));
+    const nothingOwn = !!pick && pick.options.length === 0;
+    const next = multi && pick ? pick.open : null;
     // Owner, 4 Dec 2026: a trade bills every work order of theirs on the job
     // that is not billed yet in one line (Jean on Butler: the main $88 and his
     // own $46.40 as $134.40), the same set the work order PDF shows. Billing
@@ -356,12 +362,12 @@ export async function loadTradeInvoiceJobModes(
     out.push({
       job_id: id,
       ...mode,
-      work_order_agreed_ex: amounts ? amounts[amounts.length - 1] : agreed ? agreed.agreed : null,
-      job_work_order_id: next ? next.id : agreed ? agreed.id : null,
+      work_order_agreed_ex: nothingOwn ? 0 : amounts ? amounts[amounts.length - 1] : agreed ? agreed.agreed : null,
+      job_work_order_id: nothingOwn ? null : next ? next.id : agreed ? agreed.id : null,
       ...(agreed && agreed.officeChange ? { work_order_office_change_ex: agreed.officeChange } : {}),
       // Only a job with more than one work order carries these, so every
       // other answer is byte for byte what it was.
-      ...(pick && pick.options.length > 1
+      ...(multi
         ? {
           cap_work_order_id: agreed!.id,
           cap_agreed_ex: agreed!.agreed,
@@ -446,7 +452,10 @@ export async function applyOfficeAmountChanges(client: any, rows: any[]): Promis
 function additionalOrdersOf(rows: readonly any[]): Array<{ assigned_user_id: string | null; agreed_ex: number }> {
   const out: Array<{ assigned_user_id: string | null; agreed_ex: number }> = [];
   for (const row of rows) {
-    if (row?.kind !== "additional") continue;
+    // Every additional work order, and the main one only when it is named
+    // for a trade (namedWorkOrderTrade): its own agreed amount is held for
+    // that trade. An unnamed main one stays the job's shared part.
+    if (row?.kind !== "additional" && !(row?.kind === "job" && row?.assigned_user_id)) continue;
     const raw = row?.agreed_labour_ex;
     const agreed = raw === null || raw === undefined || raw === "" ? NaN : Number(raw);
     if (!Number.isFinite(agreed) || agreed < 0) continue;

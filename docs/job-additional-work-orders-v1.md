@@ -68,6 +68,16 @@ larger named one first is offered the main one next. A part payment never
 covers a work order. Once every one is billed, the card shows the main work order again and
 the cap refuses more.
 
+The main work order can be named too (owner, 11 Dec 2026): restoration
+intake names the inspection work order for the trade who does it
+(`restoration_intake_inspection.ts`). A named main work order is that trade's
+alone, exactly like a named additional one (`namedWorkOrderTrade`, the cap's
+held room, the work order pack): a second trade on the job is offered only
+their own work orders, even when they hold just one, and with none of their
+own they are answered `work_order_agreed_ex: 0` (nothing to bill as a work
+order). A main work order named for nobody (every job before this) reads
+exactly as before.
+
 So a trade with a work order named for them is offered it first, at its
 agreed amount, even when the same trade also holds the main work order, and
 `generate_trade_invoice` refuses any other figure

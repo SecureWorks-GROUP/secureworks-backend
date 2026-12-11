@@ -14,6 +14,7 @@ import {
   nextAdditionalWorkOrderNumber,
   parseAdditionalAgreed,
   parseScopeItems,
+  namedWorkOrderTrade,
   pickTradeWorkOrder,
 } from "./job_additional_work_orders.ts";
 import { loadTradeInvoiceJobModes, TradeInvoiceModeReadError, workOrderAmountRefusal } from "./trade_invoice_mode.ts";
@@ -338,4 +339,44 @@ Deno.test("loader: nothing billed yet, the card bills every open work order in o
   const after = await load(fakeClient({ workOrders: WOS, lines: [{ ...inspectionLine, line_total_ex: 512 }] }), [RESTO]);
   assertEquals((after.jobs[0] as any).work_orders.map((o: any) => o.billed), [true, true]);
   assert(!("work_order_amounts_ex" in (after.jobs[0] as any)));
+});
+
+// ── A main work order named for a trade (restoration inspection, 11 Dec 2026) ─
+
+Deno.test("named main: the inspection named for one trade is theirs alone", () => {
+  const namedMain = { ...main, assigned_user_id: OTHER };
+  assertEquals(namedWorkOrderTrade(namedMain), OTHER);
+  assertEquals(namedWorkOrderTrade(main), null);
+  // The trade who did it is offered it; a second trade never is.
+  assertEquals(pickTradeWorkOrder([namedMain], OTHER, 0).open?.id, MAIN);
+  assertEquals(pickTradeWorkOrder([extra, namedMain], JEAN, 0).options.map((o) => o.id), [EXTRA]);
+  assertEquals(pickTradeWorkOrder([namedMain], JEAN, 0).options, []);
+});
+
+Deno.test("loader: a second trade bills only their own work order, never the named inspection", async () => {
+  const named = [row({ ...main, job_id: RESTO, assigned_user_id: OTHER }), row({ ...extra, job_id: RESTO }), WOS[2]];
+  const resto = (await load(fakeClient({ workOrders: named }), [RESTO])).jobs[0] as any;
+  assertEquals([resto.work_order_agreed_ex, resto.job_work_order_id], [432, EXTRA]);
+  assertEquals(resto.work_orders.map((o: any) => o.id), [EXTRA]);
+  assertEquals(
+    workOrderAmountRefusal(
+      [{ jobId: RESTO, ref: "SWRESTO-261719", woAllocated: 512 }],
+      new Map([[RESTO, resto]]),
+    )?.code,
+    "work_order_amount_not_agreed",
+  );
+});
+
+Deno.test("loader: with no work order of their own, a second trade has nothing to bill on the named inspection", async () => {
+  const named = [row({ ...main, job_id: RESTO, assigned_user_id: OTHER }), WOS[2]];
+  const resto = (await load(fakeClient({ workOrders: named }), [RESTO])).jobs[0] as any;
+  assertEquals([resto.work_order_agreed_ex, resto.job_work_order_id], [0, null]);
+  assert(workOrderAmountRefusal([{ jobId: RESTO, ref: "SWRESTO-261719", woAllocated: 80 }], new Map([[RESTO, resto]])));
+});
+
+Deno.test("loader: the trade the inspection is named for reads it exactly as before", async () => {
+  const named = [row({ ...main, job_id: RESTO, assigned_user_id: JEAN }), WOS[2]];
+  const resto = (await load(fakeClient({ workOrders: named }), [RESTO])).jobs[0] as any;
+  assertEquals([resto.work_order_agreed_ex, resto.job_work_order_id], [80, MAIN]);
+  assert(!("work_orders" in resto));
 });

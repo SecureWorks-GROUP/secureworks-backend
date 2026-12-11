@@ -131,6 +131,8 @@ Deno.test("the inspection work order is 2 hours, $88, undated, with the site and
   assertEquals(f.site_address, "1 Test Street, Testville");
   assert(f.special_instructions.startsWith("Jean Crous: 2 hours"));
   assert(f.special_instructions.includes("MLB-10001 / PO-20002"));
+  // Named for the trade who does it, so a second trade never bills it.
+  assertEquals([f.assigned_user_id, f.trade_name], [JEAN.id, JEAN.name]);
 });
 
 Deno.test("the text names the job, site, client, reference, the work, the booking ask and the link", () => {
