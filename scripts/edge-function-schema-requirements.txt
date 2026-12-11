@@ -1456,3 +1456,8 @@ ops-api|supabase/migrations/20261211090000_job_waiver_links.sql|column|job_waive
 ops-api|supabase/migrations/20261211090000_job_waiver_links.sql|column|job_waivers.link_id
 ops-api|supabase/migrations/20261211090000_job_waiver_links.sql|column|job_waivers.signer_ip
 ops-api|supabase/migrations/20261211090000_job_waiver_links.sql|column|job_waivers.signer_user_agent
+ops-api|supabase/migrations/20261211140000_restoration_visit_notify.sql|table|restoration_visit_notices
+ops-api|supabase/migrations/20261211140000_restoration_visit_notify.sql|table|restoration_visit_marks
+ops-api|supabase/migrations/20261211140000_restoration_visit_notify.sql|table|restoration_visit_reminders
+ops-api|supabase/migrations/20261211140000_restoration_visit_notify.sql|constraint|restoration_visit_notices_once
+ops-api|supabase/migrations/20261211140000_restoration_visit_notify.sql|constraint|restoration_visit_reminders_once
