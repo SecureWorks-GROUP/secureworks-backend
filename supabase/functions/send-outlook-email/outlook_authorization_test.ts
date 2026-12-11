@@ -14,7 +14,7 @@ Deno.test('actual capability and new-action routes require the distinct privileg
     for (const key of ['ops-fixture', 'service-fixture']) {
       const response = await handleOutlookRequest(new Request(url, { headers: { 'x-api-key': key } }))
       assertEquals(response.status, 200)
-      assertEquals(await response.json(), { contract_version: '2026-09-09.1', actions: ['send', 'forward', 'reply', 'draft'], new_group_send: false })
+      assertEquals(await response.json(), { contract_version: '2026-09-09.1', actions: ['send', 'forward', 'reply', 'draft'], new_group_send: false, owner_directed_forward: true })
     }
     for (const key of ['', 'public-fixture', 'wrong-fixture']) {
       const response = await handleOutlookRequest(new Request(url, { headers: key ? { 'x-api-key': key } : {} }))

@@ -521,6 +521,121 @@ export function assertInternalReportAllowed(
   return true
 }
 
+// ── Owner-directed forward (owner, 11 Dec 2026) ──
+//
+// "Any variation of the forward email works": when the owner tells the agent
+// to forward an email we already hold to people he names, his instruction is
+// the anchor. The MCP server only sets owner_directed on an authenticated
+// request that carries his words and his exact recipients; this fence then
+// keeps the job rules that still mean something:
+//
+//   - a source message stored against a job forwards under THAT job only (a
+//     different job_id is still a decoy and is refused), and runs the job check;
+//   - a source stored against another mailbox or Group is still refused;
+//   - a source this system never stored (a Sent Items copy, a mailbox intake
+//     does not read) or one with no job may now be forwarded, because the
+//     owner, not a stored link, vouches for where it goes.
+//
+// Without owner_directed every forward takes the unchanged path below.
+export const OWNER_INSTRUCTION_MIN_LENGTH = 10
+
+async function assertOwnerDirectedForwardAllowed(
+  client: any,
+  body: Record<string, any>,
+  source: {
+    bodyJobId: string
+    mailboxMessageId: string
+    groupPostId: string
+    requestedSource: string
+  },
+) {
+  const { bodyJobId, mailboxMessageId, groupPostId, requestedSource } = source
+  const instruction = typeof body.owner_instruction === 'string'
+    ? body.owner_instruction.trim()
+    : ''
+  if (instruction.length < OWNER_INSTRUCTION_MIN_LENGTH) {
+    throw new OutlookFenceError(409, {
+      state: 'refused',
+      code: 'owner_instruction_required',
+      fact: 'An owner-directed forward needs the owner\'s instruction in his own words.',
+      recovery_action:
+        'Retry with owner_instruction set to what the owner said, including who to forward it to.',
+    })
+  }
+  if (hasOwn(body, 'job_id') && body.job_id !== null && !bodyJobId) {
+    throw new OutlookFenceError(409, {
+      state: 'refused',
+      code: 'pdf_provenance_required',
+      fact: 'job_id was supplied but is blank, so no job anchor could be resolved.',
+      recovery_action: 'Send the job_id stored against this source message, or omit job_id.',
+    })
+  }
+  if ((!mailboxMessageId && !groupPostId) || !requestedSource) {
+    throw new OutlookFenceError(409, {
+      state: 'refused',
+      code: 'pdf_provenance_required',
+      fact: 'An owner-directed forward still needs an exact source: mailbox + message_id, or group + post_id.',
+      recovery_action: 'Find the source message, then retry with its exact mailbox or Group and id.',
+    })
+  }
+  const stored = mailboxMessageId
+    ? await client.from('inbox_events')
+      .select('job_id,mailbox')
+      .eq('graph_message_id', mailboxMessageId)
+      .maybeSingle()
+    : await client.from('makesafe_intake_drafts')
+      .select('approved_job_id,mailbox')
+      .eq('graph_message_id', groupPostId)
+      .maybeSingle()
+  if (stored.error) {
+    throw new OutlookFenceError(
+      503,
+      sealedSesFenceCheckFailedRefusal(
+        'forward_outlook_email',
+        `The source-message job lookup failed (${stored.error.message}).`,
+        { message_id: mailboxMessageId || null, post_id: groupPostId || null },
+      ),
+    )
+  }
+  const storedJobId = String(
+    stored.data?.job_id || stored.data?.approved_job_id || '',
+  ).trim()
+  const storedMailbox = String(stored.data?.mailbox || '').trim()
+  const evidence = {
+    message_id: mailboxMessageId || null,
+    post_id: groupPostId || null,
+    requested_mailbox_or_group: requestedSource,
+    stored_mailbox: storedMailbox || null,
+    stored_job_id: storedJobId || null,
+    received_job_id: bodyJobId || null,
+  }
+  if (storedMailbox && storedMailbox.toLowerCase() !== requestedSource.toLowerCase()) {
+    throw new OutlookFenceError(409, {
+      state: 'refused',
+      code: 'pdf_provenance_required',
+      fact: 'The source message is stored against a different mailbox or Group.',
+      recovery_action: 'Forward it from the mailbox or Group that holds it.',
+      evidence,
+    })
+  }
+  if (storedJobId) {
+    if (bodyJobId && bodyJobId !== storedJobId) {
+      throw new OutlookFenceError(409, {
+        state: 'refused',
+        code: 'pdf_provenance_required',
+        fact: 'The source message is stored against a different job than the job_id supplied.',
+        recovery_action: 'Retry with the stored job_id, or omit job_id.',
+        evidence,
+      })
+    }
+    await assertOutlookJobAllowed(client, storedJobId, 'forward_outlook_email')
+    return
+  }
+  if (bodyJobId) {
+    await assertOutlookJobAllowed(client, bodyJobId, 'forward_outlook_email')
+  }
+}
+
 export async function assertOutlookSesDeliveryAllowed(
   client: any,
   body: Record<string, any>,
@@ -673,6 +788,18 @@ export async function assertOutlookSesDeliveryAllowed(
     const groupPostId = String(body.post_id || '').trim()
     const requestedMailbox = String(body.mailbox || '').trim()
     const requestedGroup = String(body.group || '').trim()
+    if (hasOwn(body, 'owner_directed') && typeof body.owner_directed !== 'boolean') {
+      throw new OutlookInputError('invalid_owner_directed', 'owner_directed must be true or false')
+    }
+    if (body.owner_directed === true) {
+      await assertOwnerDirectedForwardAllowed(client, body, {
+        bodyJobId,
+        mailboxMessageId,
+        groupPostId,
+        requestedSource: mailboxMessageId ? requestedMailbox : requestedGroup,
+      })
+      return
+    }
     if (!bodyJobId || (!mailboxMessageId && !groupPostId)) {
       throw new OutlookFenceError(409, {
         state: 'refused',
@@ -2252,6 +2379,7 @@ async function handleForward(body: Record<string, unknown>): Promise<Response> {
       sourceType,
       from: fromAddress,
       ...(sourceType === 'group' ? { requested_source: fromAddress, actual_sender: null } : {}),
+      ...(body.owner_directed === true ? { owner_directed: true } : {}),
       to,
       cc,
       subject,
@@ -2580,6 +2708,9 @@ export async function handleOutlookRequest(req: Request): Promise<Response> {
           contract_version: '2026-09-09.1',
           actions: ['send', 'forward', 'reply', 'draft'],
           new_group_send: false,
+          // Added without a bump, like the sender-only reply: the MCP server
+          // asks for it only before an owner-directed forward.
+          owner_directed_forward: true,
         })
       }
       return json({ error: 'Unsupported capability query' }, 400)
