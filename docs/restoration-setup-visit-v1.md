@@ -76,7 +76,9 @@ INV-1937 "Final invoice against work order ... Balance of the approved quote
 after part payment invoice INV-1928").
 
 The trade records the completion visit in SecureScan ("Complete the job",
-`markup.completion`), kept simple on purpose (owner, 11 Dec 2026): five
+`markup.completion`), kept simple on purpose (owner, 11 Dec 2026): moisture
+readings (every point re-measured, or some plus `completion.readingsNote`
+saying why not; a return visit always takes readings), five
 questions he answers out loud (what he did, is it dry, did he pick up the
 gear, anything left for others, anything the builder or client should know;
 each spoken answer is a voice note, tied to its question by
@@ -104,7 +106,7 @@ optional `claim1_invoice` (e.g. `INV-1928`, used in the invoice wording).
 `dry_run` (default) returns `completion_visit`, `ready`, `not_ready_because`
 and `final_claim` (lines, totals, `invoice_lines`, `invoice_note`,
 `reference`, `checks`). A live call needs the visit finished with nothing
-missing: at least one answer and one after photo (else 409
+missing: the readings, at least one answer and one after photo (else 409
 `completion_visit_incomplete`) and writes only
 `jobs.metadata.restoration_completion` (price-free) and one
 `restoration_completion_visit_recorded` job event (counts only). It moves no

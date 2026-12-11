@@ -95,6 +95,9 @@ export interface CompletionVisitRecord {
   collected: number;
   left_on_site: number;
   photos: number;
+  points: number;
+  points_measured: number;
+  readings_note: string | null;
   before_photos: number;
   after_photos: number;
   notes: number;
@@ -158,7 +161,15 @@ export function readCompletionVisit(planRaw: unknown): CompletionVisitRecord | n
   const photos = shots.length;
   const beforePhotos = shots.filter((p) => text(p.stage) === "before").length;
   // The completion visit is a few spoken questions plus before and after photos (owner, 11 Dec 2026).
+  // A return visit always takes moisture readings (owner, 11 Dec 2026): every point re-measured, or some and why not.
+  const pointsAll = list(markup.readings).map(record).filter((r) => {
+    const k = text(r.kind);
+    return k !== "boundary" && k !== "photo" && idx(r.visit || "v1") < cvIdx;
+  });
+  const pointsMeasured = pointsAll.filter((r) => list(r.history).map(record).some((h) => text(h.visit) === text(cv.id))).length;
+  const readingsNote = text(c.readingsNote);
   const missing: string[] = [];
+  if (pointsAll.length && pointsMeasured < pointsAll.length && !(pointsMeasured > 0 && readingsNote)) missing.push("no_readings");
   if (!notes) missing.push("no_answers");
   if (photos - beforePhotos <= 0) missing.push("no_after_photos");
   return {
@@ -176,6 +187,9 @@ export function readCompletionVisit(planRaw: unknown): CompletionVisitRecord | n
     collected: units.filter((u) => u.state === "collected").length,
     left_on_site: units.filter((u) => u.state === "left_on_site").length,
     photos,
+    points: pointsAll.length,
+    points_measured: pointsMeasured,
+    readings_note: readingsNote || null,
     before_photos: beforePhotos,
     after_photos: photos - beforePhotos,
     notes,

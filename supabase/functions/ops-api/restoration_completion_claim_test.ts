@@ -129,6 +129,15 @@ Deno.test("final claim: left for others, office overrides, longer hire than quot
   assertEquals(cv.missing, ["no_answers", "no_after_photos"]);
   assertEquals([cv.units[0].state, cv.units[1].state], ["collected", "left_on_site"], "gear still on site counts as collected unless the tech said it stays");
   assertEquals([cv.before_photos, cv.after_photos], [1, 0]);
+  m.readings = [
+    { id: "r1", n: 1, value: 30, visit: "v1", history: [{ visit: "v1", value: 30 }, { visit: "v4", value: 12 }] },
+    { id: "r2", n: 2, value: 28, visit: "v1", history: [{ visit: "v1", value: 28 }] },
+    { id: "s1", kind: "photo", visit: "v1" },
+  ];
+  assertEquals(readCompletionVisit(p)!.missing, ["no_readings", "no_answers", "no_after_photos"], "a point not re-measured with no reason");
+  m.completion.readingsNote = "Wall lined over already";
+  const cv2 = readCompletionVisit(p)!;
+  assertEquals([cv2.points, cv2.points_measured, cv2.missing[0]], [2, 1, "no_answers"]);
   assertEquals(readCompletionVisit({ markup: { visits: [{ id: "v1" }] } }), null);
 });
 

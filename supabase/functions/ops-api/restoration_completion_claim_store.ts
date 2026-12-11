@@ -36,6 +36,7 @@ function record(value: unknown): Record<string, any> {
 }
 
 const MISSING_WORDS: Record<string, string> = {
+  no_readings: "moisture readings not taken (every point, or some and why not)",
   no_answers: "none of the questions answered",
   no_after_photos: "no after photo",
 };
