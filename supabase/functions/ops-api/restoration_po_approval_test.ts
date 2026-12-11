@@ -147,7 +147,7 @@ Deno.test("restoration po rules: the texts", () => {
     clientName: "Alex", clientPhone: "0400", woNumber: "WO-2", worksHours: 6, returnHours: 2,
   });
   assert(!MONEY_IN_TEXT.test(trade));
-  assert(trade.includes("WO-2") && trade.includes("6 hours") && trade.includes("trade.html#job/j1"));
+  assert(trade.includes("WO-2") && trade.includes("6 hours") && trade.includes("Open in Crew: https://secureworks-group.github.io/secureworks-ux/crew/#/job/j1") && trade.includes("book the date in the SecureWorks Crew app") && !trade.includes("trade.html"));
   const owner = buildRestorationPoOwnerText({
     jobNumber: "SWRESTO-1", suburb: "Testville", builderName: "Sam", purchaseOrder: "PO-66388",
     orderValueExGst: 1845, match: { kind: "approve", quote: quote() } as any, approvalRecorded: true,
