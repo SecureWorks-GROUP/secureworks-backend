@@ -26,6 +26,7 @@ import {
   setupVisitForStorage,
   type SetupVisitRecord,
 } from "./restoration_setup_visit.ts";
+import { restorationFinalClaimAction } from "./restoration_completion_claim_store.ts";
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -89,6 +90,10 @@ export async function restorationProgressClaimAction(
   caller: RestorationCaller,
   deps: ProgressClaimDeps = {},
 ): Promise<Record<string, unknown>> {
+  // claim "final" (or 2): the final claim at the completion visit.
+  const which = text(body?.claim).toLowerCase() || String(body?.claim ?? "");
+  if (which === "final" || which === "2") return await restorationFinalClaimAction(client, body, caller, { now: deps.now });
+  if (which && which !== "1" && which !== "setup") fail("claim_invalid", 'claim must be "setup" (progress claim 1) or "final".');
   const dryRun = body?.dry_run !== false;
   const scanJobId = text(body?.scan_job_id);
   if (scanJobId && !UUID_RE.test(scanJobId)) fail("scan_job_id_invalid", "scan_job_id must be a UUID.");

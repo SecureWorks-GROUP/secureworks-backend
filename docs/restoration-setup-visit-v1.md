@@ -62,3 +62,47 @@ the builder only on the owner's yes.
 
 Tests: `restoration_setup_visit_test.ts`, and the setup visit case in
 `restoration_workflow_store_test.ts`.
+
+Claim 1 is frozen once the visit is finished: the editor stores the strip-out
+state in `markup.setup.counts.stripOut` and both sides read that, so a
+strip-out finished later does not move lines into claim 1. A unit collected
+after the setup visit still counts as in place at it.
+
+## Completion visit and the final claim (owner, 11 Dec 2026)
+
+The hire period is not over at claim 1, so the job is invoiced in two claims
+against the same approved quote, as on Lynwood (SWRESTO-261719: INV-1928, then
+INV-1937 "Final invoice against work order ... Balance of the approved quote
+after part payment invoice INV-1928").
+
+The trade records the completion visit in SecureScan ("Complete the job",
+`markup.completion`): final readings (or why not), each unit collected with a
+photo or left on site with a reason, finished work photos (taken or uploaded),
+his account of the job (spoken while he works, or typed), the client's
+sign-off, Finish. The completion report carries the final claim on office
+phones; a crew phone shows no prices.
+
+The final claim (rule: `restoration_completion_claim.ts`, the editor's
+`completionClaim`; change both together):
+
+| Group | What | Billed |
+|---|---|---|
+| before | the lines on claim 1 | shown, not billed again |
+| now | hire: unit-days actually on hire (placed to collected), up to the quoted quantity; a hire line whose type is not on the plan (RCD box) bills "N units x D days" with D cut to setup-to-completion days | qty x day rate |
+| now | check-ups, equipment removal and final readings | as quoted; a check-up quoted but not recorded is flagged in `checks` |
+| now / none | strip-out not on claim 1 | billed once done; $0 when left for others |
+| none | a line the office left off (`markup.completion.claimOverride[line_id] = "none"`) | $0 |
+
+Hire over the quote is never billed: it needs a variation.
+
+`POST ops-api?action=restoration_progress_claim` with `claim: "final"` and
+optional `claim1_invoice` (e.g. `INV-1928`, used in the invoice wording).
+`dry_run` (default) returns `completion_visit`, `ready`, `not_ready_because`
+and `final_claim` (lines, totals, `invoice_lines`, `invoice_note`,
+`reference`, `checks`). A live call needs the visit finished with nothing
+missing (else 409 `completion_visit_incomplete`) and writes only
+`jobs.metadata.restoration_completion` (price-free) and one
+`restoration_completion_visit_recorded` job event (counts only). It moves no
+stage, never touches Xero and never sends. Refusals:
+`completion_visit_not_found`, `quote_not_approved`, `claim1_invoice_invalid`.
+Tests: `restoration_completion_claim_test.ts`.
