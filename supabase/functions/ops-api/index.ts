@@ -393,6 +393,12 @@ import {
 } from './job_additional_work_orders.ts'
 import { readTradeVisibilityGaps, tradeSeesOwnBooking } from './trade_booking_visibility.ts'
 import { bookTradeVisit, TradeVisitRefusal } from './trade_visit_booking.ts'
+import {
+  markRestorationVisitAction,
+  RestorationVisitError,
+  restorationVisitTrackerAction,
+  restorationVisitWatchAction,
+} from './restoration_visit_store.ts'
 import { RestorationWorkflowError, restorationScopeText } from './restoration_workflow.ts'
 import { readWorkOrderPack, renderWorkOrderPack, TRADE_WORK_ORDER_PACK_SWITCH } from './work_order_pack_store.ts'
 import { drainWorkOrderPackIssues } from './work_order_pack_issue.ts'
@@ -11312,6 +11318,83 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       // the work order, a CONFIRMED booking the trade sees, one text
       // (trade_visit_booking.ts). trade_visibility_check lists the trades who
       // have a work order but cannot see the job (trade_booking_visibility.ts).
+      // Restoration visits (docs/restoration-visit-notify-v1.md): the trade
+      // finishes a visit in SecureScan, the owner gets a text and an email,
+      // the day-5 return visit is booked and the trade reminded the day
+      // before. watch: server key (pg_cron) or staff; dry run by default; a
+      // live run needs feature_flags.restoration_visit_notify_v1. tracker:
+      // read. mark: the office ran or skipped a stage.
+      case 'restoration_visit_watch':
+      case 'restoration_visit_tracker':
+      case 'restoration_visit_mark': {
+        const visitServer = authMode === 'api_key' && serverSecretPresented
+        const visitRead = action === 'restoration_visit_tracker'
+        if (
+          !_opsApiCallerIsStaffOperator(authMode, authUser) && !visitServer &&
+          !(visitRead && authMode === 'routine')
+        ) {
+          return json({ error: 'An authorised operator session is required.', code: 'operator_access_required' }, 403)
+        }
+        if (req.method !== (visitRead ? 'GET' : 'POST')) {
+          return json({ error: `${action} requires ${visitRead ? 'GET' : 'POST'}`, code: 'method_not_allowed' }, 405)
+        }
+        const visitCaller = {
+          label: authMode === 'jwt' ? authUser?.email || null : cleanReviewedString(body?.operator_email) || null,
+          orgId: authMode === 'jwt' ? authUser?.orgId || null : null,
+        }
+        try {
+          if (visitRead) {
+            return json(await restorationVisitTrackerAction(client, {
+              job_id: url.searchParams.get('job_id'),
+              job_number: url.searchParams.get('job_number'),
+            }, visitCaller))
+          }
+          if (action === 'restoration_visit_mark') {
+            return json(await markRestorationVisitAction(client, body || {}, visitCaller))
+          }
+          const visitBookingAuth = { authMode, userId: null, orgId: null, relayedBy: requestActor?.actor || 'restoration-visit-watch' }
+          return json(await restorationVisitWatchAction(client, body || {}, {
+            sendSms: async (phone, message, jobId) => {
+              const r = await sendSmsViaGhlWithReceipt(phone, message, undefined, { role: 'staff', aboutJobId: jobId })
+              return { accepted: r.accepted, detail: r.failureReason || null }
+            },
+            sendTradeSms: async (phone, message, jobId) => {
+              const r = await sendSmsViaGhlWithReceipt(phone, message, undefined, { role: 'crew', aboutJobId: jobId })
+              return { accepted: r.accepted, detail: r.failureReason || null }
+            },
+            sendEmail: async (to, subject, textBody, html) => {
+              const key = Deno.env.get('RESEND_API_KEY') || ''
+              if (!key) return { accepted: false, detail: 'RESEND_API_KEY not configured' }
+              const resp = await fetch('https://api.resend.com/emails', {
+                method: 'POST',
+                headers: { 'Authorization': `Bearer ${key}`, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ from: 'SecureWorks Group <orders@secureworksgroup.app>', to: [to], subject, text: textBody, html }),
+              })
+              const out = await resp.json().catch(() => ({}))
+              return { accepted: resp.ok, detail: resp.ok ? (out?.id || null) : `Resend ${resp.status}: ${out?.message || ''}` }
+            },
+            bookVisit: async (bookBody) => {
+              try {
+                return await bookTradeVisit(client, bookBody, {
+                  today: perthToday(),
+                  addWorkOrder: (woBody) => addJobWorkOrderAction(client, woBody, visitBookingAuth),
+                  createAssignment: (assignmentBody, options) => createAssignment(client, assignmentBody, options),
+                  updateAssignment: (assignmentBody) => updateAssignment(client, assignmentBody),
+                  sendText: (phone, message, jobId) => sendSmsViaGhl(phone, message, undefined, { role: 'crew', aboutJobId: jobId }),
+                })
+              } catch (error) {
+                if (error instanceof TradeVisitRefusal) return { ok: false, error: error.message, code: error.code }
+                throw error
+              }
+            },
+          }))
+        } catch (error) {
+          if (error instanceof RestorationVisitError) {
+            return json({ ok: false, error: error.message, code: error.code }, error.status)
+          }
+          throw error
+        }
+      }
       // Office only, like add_job_work_order: the work order carries an amount.
       case 'book_trade_visit':
       case 'trade_visibility_check': {
@@ -27662,11 +27745,20 @@ export async function dispatchRestorationAction(
   try {
     if (action === 'restoration_plan') {
       if (method !== 'GET') return json({ error: `${action} requires GET`, code: 'method_not_allowed' }, 405)
-      return json(await getRestorationPlan(client, {
+      const planResult: any = await getRestorationPlan(client, {
         job_id: params.get('job_id'),
         job_number: params.get('job_number'),
         authorised_by: params.get('authorised_by'),
-      }, caller))
+      }, caller)
+      // Where the job is in its visits (docs/restoration-visit-notify-v1.md).
+      try {
+        const tracked: any = await restorationVisitTrackerAction(client, { job_id: planResult?.job?.id }, caller)
+        planResult.visits = tracked.visits
+      } catch (error) {
+        planResult.visits = null
+        planResult.visits_error = error instanceof Error ? error.message : String(error)
+      }
+      return json(planResult)
     }
     if (action === 'restoration_board') {
       if (method !== 'GET') return json({ error: `${action} requires GET`, code: 'method_not_allowed' }, 405)

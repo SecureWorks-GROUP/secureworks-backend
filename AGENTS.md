@@ -1729,6 +1729,15 @@ actions `restoration_*`. What must not regress:
   `metadata.restoration_setup`, one job event and the Works stage. Contract:
   `docs/restoration-setup-visit-v1.md`.
 
+- **Visit notices, tracker and the day-5 return visit** (owner, 11 Dec 2026):
+  `restoration_visit_watch` (pg_cron every 2 minutes, behind
+  `feature_flags.restoration_visit_notify_v1`, seeded off) texts and emails the
+  owner once per visit the trade finishes in SecureScan, books the setup
+  trade's day-5 return visit and texts them the day before.
+  `RESTORATION_VISIT_STAGES` (`restoration_visit_stages.ts`) is the ONE stage
+  list: change a stage there, never in a caller. Price-free. Contract:
+  `docs/restoration-visit-notify-v1.md`.
+
 Tests: `restoration_intake_test.ts`, `restoration_workflow_test.ts`,
 `restoration_workflow_store_test.ts`, the SWRESTO cases in
 `makesafe_intake_auto_allocate_test.ts`.
