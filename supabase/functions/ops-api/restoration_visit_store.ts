@@ -51,9 +51,10 @@ export const RESTORATION_VISIT_LOOKBACK_HOURS = 48;
 const SCAN_LIMIT = 100;
 
 /**
- * Who hears about a finished visit: this sign-in's phone and email. Marnin
- * only (his word, 11 Dec 2026: "alerts go to marnin not to jan"); with no
- * phone on his sign-in the alert is emailed and not texted to anyone else.
+ * Who hears about a finished visit: these sign-ins' phone and email, in order.
+ * Marnin only (his word, 11 Dec 2026: "alerts go to marnin not to jan"). The
+ * text goes to the phone on his users row; with none there, email only. Never
+ * the company's own SMS sender number (+61489267771), which is not a person.
  */
 export const RESTORATION_VISIT_NOTIFY_LOGINS: readonly string[] = [
   "marnin@secureworkswa.com.au",
