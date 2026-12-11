@@ -411,7 +411,7 @@ const LINK_SELECT =
   'id, org_id, job_id, waiver_type, custom_notes, token, create_request_id, technician_name, technician_signature_png, created_by, created_by_name, status, claim_request_id, waiver_id, expires_at, signed_at, cancelled_at, created_at'
 
 /** Where the client opens a link. */
-export const WAIVER_SIGN_PAGE_URL = 'https://crew.secureworksgroup.app/sign-waiver.html'
+export const WAIVER_SIGN_PAGE_URL = 'https://sign.secureworksgroup.app/'
 export const WAIVER_LINK_DAYS = 7
 
 export function waiverLinkUrl(token: string): string {

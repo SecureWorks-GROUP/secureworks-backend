@@ -347,7 +347,7 @@ Deno.test('job waivers: a link is made, read, signed once, replays, and refuses 
   }, actor, deps)
   assertEquals(made.ok, true)
   assertEquals(made.sms_sent, false)
-  assertEquals(made.link.url?.endsWith(`sign-waiver.html?t=${token}`), true)
+  assertEquals(made.link.url, `https://sign.secureworksgroup.app/?t=${token}`)
   assertEquals(made.message_text.startsWith('Hi Sam, it\'s Jean from SecureWorks Group.'), true)
   assertEquals(/[\u2013\u2014]/.test(made.message_text), false)
   assertEquals(state.job_waivers.length, 0)
