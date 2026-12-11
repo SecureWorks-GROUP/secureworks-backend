@@ -19,28 +19,29 @@ $contract$;
 
 -- One notice per job, stage and visit; one reminder per setup visit.
 BEGIN;
-INSERT INTO public.jobs (id) VALUES ('00000000-0000-4000-8000-000000000001');
+INSERT INTO public.jobs (id, org_id, status, type)
+VALUES ('9e110000-0000-4000-8000-000000000001', '00000000-0000-0000-0000-000000000001', 'in_progress', 'makesafe');
 INSERT INTO public.restoration_visit_notices (job_id, stage, visit_ref, finished_at)
-VALUES ('00000000-0000-4000-8000-000000000001', 'setup', 'scan:v2@2026-12-08T01:30:00Z', '2026-12-08T01:30:00Z');
+VALUES ('9e110000-0000-4000-8000-000000000001', 'setup', 'scan:v2@2026-12-08T01:30:00Z', '2026-12-08T01:30:00Z');
 DO $contract$
 BEGIN
   BEGIN
     INSERT INTO public.restoration_visit_notices (job_id, stage, visit_ref, finished_at)
-    VALUES ('00000000-0000-4000-8000-000000000001', 'setup', 'scan:v2@2026-12-08T01:30:00Z', '2026-12-08T01:30:00Z');
+    VALUES ('9e110000-0000-4000-8000-000000000001', 'setup', 'scan:v2@2026-12-08T01:30:00Z', '2026-12-08T01:30:00Z');
     RAISE EXCEPTION 'a second notice for the same visit was accepted';
   EXCEPTION WHEN unique_violation THEN NULL;
   END;
   INSERT INTO public.restoration_visit_reminders (job_id, setup_ref, return_day)
-  VALUES ('00000000-0000-4000-8000-000000000001', 'scan:v2@2026-12-08T01:30:00Z', '2026-12-13');
+  VALUES ('9e110000-0000-4000-8000-000000000001', 'scan:v2@2026-12-08T01:30:00Z', '2026-12-13');
   BEGIN
     INSERT INTO public.restoration_visit_reminders (job_id, setup_ref, return_day)
-    VALUES ('00000000-0000-4000-8000-000000000001', 'scan:v2@2026-12-08T01:30:00Z', '2026-12-13');
+    VALUES ('9e110000-0000-4000-8000-000000000001', 'scan:v2@2026-12-08T01:30:00Z', '2026-12-13');
     RAISE EXCEPTION 'a second reminder for the same setup was accepted';
   EXCEPTION WHEN unique_violation THEN NULL;
   END;
   BEGIN
     INSERT INTO public.restoration_visit_marks (job_id, stage, status, marked_by)
-    VALUES ('00000000-0000-4000-8000-000000000001', 'setup', 'maybe', 'contract');
+    VALUES ('9e110000-0000-4000-8000-000000000001', 'setup', 'maybe', 'contract');
     RAISE EXCEPTION 'a mark other than done, skipped or drafted was accepted';
   EXCEPTION WHEN check_violation THEN NULL;
   END;
