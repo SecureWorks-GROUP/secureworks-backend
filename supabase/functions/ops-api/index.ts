@@ -62,6 +62,7 @@ import { insertCapturedEvidence } from "../_shared/evidence/capture_guard.ts";
 import { sourceTime } from "../_shared/source_time.ts";
 import { automationLaneEnabled, contextActionLane } from '../_shared/automation_switch.ts'
 import { readSwitch, readSwitches } from '../_shared/switch_cache.ts'
+import { RESTORATION_SALES_ACCOUNT_SWITCH, salesAccountCodeForLine } from '../_shared/restoration_sales_account.ts'
 import { salesPerformanceAction, salesPerformanceStore } from './sales_performance.ts'
 // ════════════════════════════════════════════════════════════
 // SecureWorks — Ops API Edge Function
@@ -43769,11 +43770,19 @@ async function createInvoice(
     } catch { /* skip tracking if lookup fails */ }
   }
 
+  // Restoration's own sales account (owner, 11 Dec 2026): only once the switch
+  // is on, because Xero refuses an account it does not have.
+  const restorationSalesAccountOn = invoiceJobIsRestoration
+    && await readSwitch(client, RESTORATION_SALES_ACCOUNT_SWITCH)
   const xeroLineItems = items.map((li: any) => ({
     Description: li.description || '',
     Quantity: li.quantity || 1,
     UnitAmount: li.unit_price || li.unitPrice || 0,
-    AccountCode: li.account_code || '200',
+    AccountCode: salesAccountCodeForLine(li.account_code, {
+      isRestoration: invoiceJobIsRestoration,
+      switchOn: restorationSalesAccountOn,
+      fallback: '200',
+    }),
     TaxType: 'OUTPUT',
     ...(tracking.length > 0 ? { Tracking: tracking } : {}),
   }))
@@ -44208,6 +44217,7 @@ async function updateInvoice(client: any, body: any, adminClientOverride?: any) 
   // existing fail-soft Tracking lookup (validate against /TrackingCategories,
   // skip if Xero returns nothing or throws).
   let updateTracking: any[] = []
+  let updateJobIsRestoration = false
   try {
     // job_id comes along so an SWR- reference resolves by type rather than by an
     // ambiguous prefix — an edit to a repair invoice must not re-tag it as
@@ -44220,10 +44230,11 @@ async function updateInvoice(client: any, body: any, adminClientOverride?: any) 
     let updateJobType: string | null = null
     if (invForTracking?.job_id) {
       const { data: updateJobRow } = await adminClient.from('jobs')
-        .select('type')
+        .select('type, metadata')
         .eq('id', invForTracking.job_id)
         .maybeSingle()
       updateJobType = updateJobRow?.type || null
+      updateJobIsRestoration = !!updateJobRow && isRestorationCard(updateJobRow)
     }
     if (updateRef) {
       const trackingCats = await xeroGet('/TrackingCategories', accessToken, tenantId)
@@ -44231,7 +44242,11 @@ async function updateInvoice(client: any, body: any, adminClientOverride?: any) 
         (tc: any) => tc.Name === 'Business Unit' && tc.Status === 'ACTIVE'
       )
       if (divisionCat) {
-        const optionName = trackingCategoryForJob(updateRef, updateJobType)
+        // A restoration card keeps SW - RESTORATION on an edit, as createInvoice
+        // tags it: its reference is the builder's (MLR-...), which names no division.
+        const optionName = updateJobIsRestoration
+          ? 'SW - RESTORATION'
+          : trackingCategoryForJob(updateRef, updateJobType)
         const validOption = (divisionCat.Options || []).find(
           (o: any) => o.Name === optionName && o.Status === 'ACTIVE'
         )
@@ -44240,13 +44255,19 @@ async function updateInvoice(client: any, body: any, adminClientOverride?: any) 
     }
   } catch { /* skip Tracking if lookup fails — same fail-soft as createInvoice */ }
 
+  const updateRestorationSalesAccountOn = updateJobIsRestoration
+    && await readSwitch(client, RESTORATION_SALES_ACCOUNT_SWITCH)
   const payload: any = {
     InvoiceID: xero_invoice_id,
     LineItems: line_items.map((li: any) => ({
       Description: li.description || '',
       Quantity: li.quantity || 1,
       UnitAmount: li.unit_price || 0,
-      AccountCode: li.account_code || '200',
+      AccountCode: salesAccountCodeForLine(li.account_code, {
+        isRestoration: updateJobIsRestoration,
+        switchOn: updateRestorationSalesAccountOn,
+        fallback: '200',
+      }),
       TaxType: 'OUTPUT',
       ...(updateTracking.length > 0 ? { Tracking: updateTracking } : {}),
     })),
@@ -52659,11 +52680,23 @@ async function updateMakesafeExistingDraftInvoice(client: any, args: {
 
   const contactName = canonicalMakesafeInvoiceContactName(args.reference, args.contact)
   const matchedContact = await resolveXeroContactByExactName(accessToken, tenantId, contactName)
+  let draftJobIsRestoration = false
+  if (args.jobId) {
+    const { data: draftJobRow } = await client.from('jobs')
+      .select('type, metadata').eq('id', args.jobId).maybeSingle()
+    draftJobIsRestoration = !!draftJobRow && isRestorationCard(draftJobRow)
+  }
+  const draftRestorationSalesAccountOn = draftJobIsRestoration
+    && await readSwitch(client, RESTORATION_SALES_ACCOUNT_SWITCH)
   const draftPayloadLines = lineItems.map((li: any) => ({
     Description: li.description || '',
     Quantity: li.quantity ?? 1,
     UnitAmount: li.unit_price ?? 0,
-    AccountCode: li.account_code || '210',
+    AccountCode: salesAccountCodeForLine(li.account_code, {
+      isRestoration: draftJobIsRestoration,
+      switchOn: draftRestorationSalesAccountOn,
+      fallback: '210',
+    }),
     TaxType: 'OUTPUT',
   }))
   const payload: any = {

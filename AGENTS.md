@@ -1702,7 +1702,12 @@ actions `restoration_*`. What must not regress:
   `restoration_set_work_order` sets and approves its agreed labour, and the
   trade invoice mode bills a restoration job with one as a work order
   (`restoration_work_order.ts`). SWRESTO- books to Xero option
-  `SW - RESTORATION`, which `ensure_xero_tracking_option` adds.
+  `SW - RESTORATION`, which `ensure_xero_tracking_option` adds. Its sales lines
+  go to restoration's own account `212` instead of the 210 default only while
+  `feature_flags.restoration_sales_account_v1` is on
+  (`_shared/restoration_sales_account.ts`, at the Xero boundary in
+  `createInvoice`, `updateInvoice` and the make-safe draft revise; the SES
+  obligation still records 210).
 
 - **Its report, and one look for every PDF** (owner, 13 Nov 2026):
   `restoration_render_report` (dry run by default; live files the job's
