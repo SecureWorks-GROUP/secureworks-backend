@@ -5120,21 +5120,30 @@ Write paths, refusal codes, reads and the per-job list
 `job_trade_time_entries`:
 `docs/trade-invoice-time-entries-2026-10-12.md`.
 
-## A Trade May Book Only Themselves, Only To Invoice
+## A Trade Books Only Themselves, Through Two Doors
 
-`self_allocate_for_invoice` (`ops-api/trade_self_allocation.ts`, Marnin
-11 Nov 2026) is the one door through which a plain trade writes a
-`job_assignments` row, and it is the exception to `_resolveAllocationAuthz`.
-It books only the caller, one day not after today, on a live job in their
-company, through `createAssignment` with no text, plus a
-`trade_self_allocated` job event. Being booked is what passes the invoice's
-`booked_on_job` rule; it also grants the allocated Trade App tier on that job.
-Never widen it to book anyone else or to reassign. The app calls it only after
-`generate_trade_invoice` refuses with `extra_job_not_allowed`, whose body's
-`refused_jobs` names each refused job by id and number only. Contract:
-`docs/trade-self-allocation-v1.md`. Both it and `trade_invoice_job_modes` must
-stay on `OPS_API_PROFILE_SCOPED_JWT_ACTIONS`, or the front door 403s every
-plain trade before the route runs.
+A plain trade writes a `job_assignments` row only for themselves, and only
+through two doors, both exceptions to `_resolveAllocationAuthz`. Each books
+through `createAssignment` with no text, accepted, plus a job event; being
+booked passes the invoice's `booked_on_job` rule and grants the allocated
+Trade App tier on that job. Never widen either to book anyone else or to
+reassign.
+
+- `self_allocate_for_invoice` (`trade_self_allocation.ts`, Marnin 11 Nov
+  2026): one day not after today, event `trade_self_allocated`. The app calls
+  it only after `generate_trade_invoice` refuses with `extra_job_not_allowed`,
+  whose `refused_jobs` names each refused job by id and number only. Contract:
+  `docs/trade-self-allocation-v1.md`.
+- `self_book_job` / `self_unbook_job` (`trade_self_booking.ts`, Jan 11 Dec
+  2026: "any trade can put themselves on any job"): today or up to 180 days
+  ahead on any live job in their company, event `trade_self_booked` per day.
+  A trade takes off only a day those events show they booked themselves, while
+  it is today or ahead, not started and not invoiced; an office booking stays
+  the office's to move. Contract: `docs/trade-self-booking-v1.md`.
+
+Both, and `trade_invoice_job_modes`, must stay on
+`OPS_API_PROFILE_SCOPED_JWT_ACTIONS`, or the front door 403s every plain
+trade before the route runs.
 
 ## The Office Submits A Trade's Invoice Only Through The Trade's Own Path
 
