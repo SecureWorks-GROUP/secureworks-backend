@@ -5501,6 +5501,24 @@ const OPS_API_STATIC_KEY_COMPATIBLE_ACTIONS = new Set([
   'waiver_link_sign',
 ])
 
+// Public link actions: the client's link token is the only credential. A page
+// on a client's phone sends the anon key as its Bearer, which is not a user
+// session, so these must never go through auth.getUser (that answered every
+// texted waiver link 401 "Session expired"). The handlers check the token.
+export const OPS_API_PUBLIC_TOKEN_ACTIONS = new Set([
+  'group_work_order_public',
+  'group_work_order_client_sign',
+  'group_work_order_submit_feedback',
+  'waiver_link_public',
+  'waiver_link_sign',
+])
+
+/** True when the request is a public link action, which skips user-session checks. */
+export function _opsApiPublicTokenAction(url: URL): boolean {
+  const action = url.searchParams.get('action') || ''
+  return OPS_API_PUBLIC_TOKEN_ACTIONS.has(action) && OPS_API_STATIC_KEY_COMPATIBLE_ACTIONS.has(action)
+}
+
 const OPS_API_PROFILE_SCOPED_JWT_ACTIONS = new Set([
   // Existing Trade/user routes do their narrower per-user, assignment,
   // vertical-manager, or ownership authorization in their handlers.
@@ -6444,6 +6462,10 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
     // Scoped headless caller (presents OPS_AGENT_SERVER_KEY, never a browser key).
     authMode = 'agent_read'
   } else if (authIntent === 'api_key') {
+    authMode = 'api_key'
+  } else if (_opsApiPublicTokenAction(_preAuthUrl)) {
+    // A client's link (waiver, group work order sign-off): no user session, the
+    // token in the request is the credential. No user identity is carried.
     authMode = 'api_key'
   } else if (authIntent === 'jwt') {
     // Validate as user JWT (browser request)
