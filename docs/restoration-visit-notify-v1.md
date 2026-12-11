@@ -64,7 +64,9 @@ drafted the documents) keeps the stage owed and says it waits on the owner.
   `stage`, `status` done | skipped | drafted, optional `visit_ref` and `note`.
 
 Who hears about it: `RESTORATION_VISIT_NOTIFY_LOGINS`, the first sign-in's
-email and the first phone found on those sign-ins.
+email and the first phone found on those sign-ins. Since 11 Dec 2026 that is
+Marnin only (his word); the text needs a phone on his users row, and is never
+sent to the company's own SMS sender number.
 
 ## What it never does
 
