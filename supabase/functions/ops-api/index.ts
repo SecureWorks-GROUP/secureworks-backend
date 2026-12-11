@@ -1834,6 +1834,7 @@ import { voidMirrorPatch } from './xero_void_mirror.ts'
 import { readAllOpenInvoices, sentToContactOf, summarizeOpenInvoices } from './invoice_read_truth.ts'
 import { canonicalCompanyDedupeKey, canonicalExternalObligationRef, canonicalObligationPoCore, loadRefPrefixes } from '../_shared/makesafe_refs.ts'
 import { depositInvoiceLines } from './deposit_invoice_lines.ts'
+import { availableBusinessUnits, BusinessUnitPickError, businessUnitOptionFromStored, businessUnitTracking, optionForPick, pickForExtraItem, readBusinessUnitPicks, withAssignmentJobIds, withBusinessUnitsOnHours, withBusinessUnitsOnJobModes } from './trade_line_business_unit.ts'
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') || ''
 const SUPABASE_SERVICE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') || ''
@@ -3016,7 +3017,8 @@ async function pushTradeInvoiceToXeroAction(
     const desc = isLabour
       ? ((line.job_number || '') + ' ' + (line.client_name || '') + ' — ' + recovered.quantity + 'h @ $' + recovered.unitAmount + '/hr')
       : (line.description || ((line.line_type || 'Extra') + (line.division ? ' (' + line.division + ')' : '')))
-    let trackingOption = trackingCategoryForJob(line.job_number || '')
+    // The line's own division pick (owner, 11 Dec 2026) wins; else its job's.
+    let trackingOption = businessUnitOptionFromStored(line.business_unit) || trackingCategoryForJob(line.job_number || '')
     if (!trackingOption && line.division) {
       const divMap: Record<string, string> = {
         'Patio': 'SW - PATIOS', 'Fencing': 'SW - FENCING', 'Decking': 'SW - DECKING',
@@ -14540,7 +14542,9 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
                 if (!(viewErr instanceof WorkOrderTotalCapReadError)) throw viewErr
                 console.error('[ops-api] trade_invoice_job_modes: work order billed view unreadable')
               }
-              return json({ ok: true, jobs, not_found: modes.not_found })
+              // Each job's starting division pick (owner, 11 Dec 2026).
+              const withUnits = await withBusinessUnitsOnJobModes(client, tradeUser.orgId, jobs as any[])
+              return json({ ok: true, jobs: withUnits.jobs, not_found: modes.not_found, ...(withUnits.business_units ? { business_units: withUnits.business_units } : {}) })
             } catch (error) {
               if (error instanceof TradeInvoiceModeReadError) {
                 console.error('[ops-api] trade_invoice_job_modes: unreadable:', error.message)
@@ -14644,7 +14648,9 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
             return json(answer.body, answer.status)
           }
           case 'unlock_makesafe_report': return json(await unlockMakesafeReport(client, body, tradeUser, tradeJobAccess, isDispatcher))
-          case 'my_hours': return json(await myHours(client, tradeUser.id, url.searchParams))
+          // Owner, 11 Dec 2026: each line's division (Xero Business Unit), the
+          // list and each job's starting pick. A failed read leaves them out.
+          case 'my_hours': return json(await withBusinessUnitsOnHours(client, tradeUser.orgId, await myHours(client, tradeUser.id, url.searchParams)))
           case 'trade_my_site_checks': {
             return json(await listPendingSiteChecksForOperator(client, tradeUser.orgId || DEFAULT_ORG_ID, {
               id: tradeUser.id,
@@ -16610,6 +16616,39 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
               .in('id', jobIds)
             const jobMap: Record<string, any> = {}
             for (const j of (jobs || [])) jobMap[j.id] = j
+            // Owner, 11 Dec 2026: the part of the business (Xero Business Unit)
+            // each job's lines are charged to, picked per job in the app. Read
+            // only when the send carries a pick. A pick never changes money.
+            // When the stored option list cannot be read the picks are set
+            // aside and every line is tracked by its job, as before: a
+            // tracking read never holds up a trade's pay.
+            let businessUnitPicks: { byJob: Map<string, any>; any: boolean } = { byJob: new Map(), any: false }
+            let businessUnitsOffered: Awaited<ReturnType<typeof availableBusinessUnits>> | null = null
+            if ([...manualAssignmentsIn, ...(Array.isArray(extra_items) ? extra_items : [])]
+              .some((row: any) => row && row.business_unit != null && row.business_unit !== '')) {
+              businessUnitsOffered = await availableBusinessUnits(client, tradeUser.orgId)
+              if (businessUnitsOffered.unavailable) {
+                console.error('[ops-api] generate_trade_invoice: business units unreadable; lines tracked by job')
+                businessUnitsOffered = null
+              } else {
+                try {
+                  businessUnitPicks = readBusinessUnitPicks(
+                    withAssignmentJobIds(body, new Map(assignments.map((a: any) => [String(a.id), String(a.job_id)]))),
+                    businessUnitsOffered,
+                    (jobId) => jobMap[jobId]?.job_number || '',
+                  )
+                } catch (error) {
+                  if (error instanceof BusinessUnitPickError) throw new ApiError(error.message, error.status, { error: error.message, code: error.code })
+                  throw error
+                }
+              }
+            }
+            const businessUnitFor = (jobId: string | null | undefined, job: any, item: any = null): string | null => {
+              if (!businessUnitsOffered) return null
+              const key = (jobId ? businessUnitPicks.byJob.get(String(jobId)) : null)
+                || (jobId ? null : pickForExtraItem(item, businessUnitsOffered))
+              return key ? optionForPick(key, job) : null
+            }
             // Every job card whose line does not say when it was worked is
             // named in one refusal, before anything is written.
             if (timeEntryRequired) {
@@ -16729,6 +16768,7 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
                 // Internal — consumed by toTradeInvoiceLineRow (flag columns) and
                 // the Xero description/reference builders; stripped before insert.
                 _hoursFlag: hoursFlag,
+                ...(businessUnitFor(jobId, job) ? { business_unit: businessUnitFor(jobId, job) } : {}),
               })
             }
 
@@ -17138,6 +17178,9 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
                     ...(officeHourly ? typedRateEvidence(rawItem.rate, rate) : {}),
                   } : {}),
                   division: item.division || resolvedJob?.type || null,
+                  ...(businessUnitFor(resolvedJob?.id || item.job_id || null, resolvedJob, item)
+                    ? { business_unit: businessUnitFor(resolvedJob?.id || item.job_id || null, resolvedJob, item) }
+                    : {}),
                   job_id: resolvedJob?.id || item.job_id || null,
                   job_number: resolvedJob?.job_number || item.job_number || null,
                   client_name: resolvedJob?.client_name || item.client_name || null,
@@ -17534,6 +17577,8 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
                 unit_rate: dbLine.unit_rate ?? null,
                 line_date: dbLine.line_date || null,
                 division: dbLine.division || null,
+                // The line's division (Xero Business Unit), only when picked.
+                ...(dbLine.business_unit ? { business_unit: dbLine.business_unit } : {}),
                 site_address: dbLine.site_address || null,
                 source_work_order_id: String(dbLine.line_type || '').toLowerCase() === 'group share'
                   ? null
@@ -18410,10 +18455,10 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
                   UnitAmount: l.hourly_rate,
                   AccountCode: TRADE_INVOICE_XERO_ACCOUNT_CODE, // expense account for trade ACCPAY bills (matches push_trade_invoice_to_xero; revenue codes from accountCodeForJob are invalid with INPUT tax)
                   TaxType: taxType,
-                  Tracking: xeroTracking(l.job_number || ''),
+                  Tracking: businessUnitTracking(l.business_unit) || xeroTracking(l.job_number || ''),
                   }
                 }), ...extraLineItems.map((e: any) => {
-                  if (isReimbursementItem(e)) return { Description: e.description, Quantity: 1, UnitAmount: e.line_total_ex, AccountCode: reimbursementAccount!, TaxType: "NONE", Tracking: e.job_number ? xeroTracking(e.job_number) : divToTracking(e.division || "") }
+                  if (isReimbursementItem(e)) return { Description: e.description, Quantity: 1, UnitAmount: e.line_total_ex, AccountCode: reimbursementAccount!, TaxType: "NONE", Tracking: businessUnitTracking(e.business_unit) || (e.job_number ? xeroTracking(e.job_number) : divToTracking(e.division || "")) }
                   return {
                     Description: [
                       e.job_number ? e.job_number + ' | ' + (trackingCategoryForJob(e.job_number || '') || '') : (e.division || 'General'),
@@ -18428,7 +18473,7 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
                     UnitAmount: e.unit_rate || 0,
                     AccountCode: TRADE_INVOICE_XERO_ACCOUNT_CODE, // expense account for trade ACCPAY bills (matches push_trade_invoice_to_xero; revenue codes from accountCodeForJob are invalid with INPUT tax)
                     TaxType: taxType,
-                    Tracking: e.job_number ? xeroTracking(e.job_number) : divToTracking(e.division || ''),
+                    Tracking: businessUnitTracking(e.business_unit) || (e.job_number ? xeroTracking(e.job_number) : divToTracking(e.division || '')),
                   }
                 })]
                 const allLines = splitTradeInvoiceXeroLines(
@@ -20382,12 +20427,13 @@ export async function _persistTradeInvoiceWeekDraft(
   // (20261012180000_trade_invoice_time_entries.sql). v3 is v2 unchanged plus
   // the recurring-deduction stamp on the invoice it inserted
   // (20261013143700_trade_recurring_deductions.sql).
+  const positioned = lineRows.map((line, linePosition) => ({
+    ...line,
+    line_position: line.line_position ?? linePosition,
+  }))
   const { data, error } = await client.rpc(Object.hasOwn(invoicePayload, 'accepted_untouched') ? 'persist_weekly_trade_invoice_v4' : 'persist_weekly_trade_invoice_v3', {
     p_invoice: invoicePayload,
-    p_lines: tradeInvoiceLinesForInsert(lineRows.map((line, linePosition) => ({
-      ...line,
-      line_position: line.line_position ?? linePosition,
-    })), opts),
+    p_lines: tradeInvoiceLinesForInsert(positioned, opts),
     p_requested_prior_draft_id: requestedPriorDraftId,
   })
   const invoiceId = String(data || '')
@@ -20398,7 +20444,32 @@ export async function _persistTradeInvoiceWeekDraft(
     }
     throw new TradeInvoiceStoreError('Failed to persist weekly/hourly draft invoice: ' + persistMessage, error?.code)
   }
+  await stampTradeInvoiceLineBusinessUnits(client, invoiceId, positioned)
   return invoiceId
+}
+
+// The persist functions write a fixed column list, so a line's division pick
+// (owner, 11 Dec 2026) is stamped after them, by line position, as v2 stamps
+// the time entry. The bill sent in the same request already carries the pick;
+// a failed stamp only means a later re-push tracks that line by its job.
+export async function stampTradeInvoiceLineBusinessUnits(
+  client: any,
+  invoiceId: string,
+  rows: Array<Record<string, unknown>>,
+): Promise<void> {
+  const byUnit = new Map<string, number[]>()
+  for (const row of rows) {
+    const unit = businessUnitOptionFromStored(row.business_unit)
+    if (!unit || typeof row.line_position !== 'number') continue
+    byUnit.set(unit, [...(byUnit.get(unit) || []), row.line_position])
+  }
+  for (const [unit, positions] of byUnit) {
+    const { error } = await client.from('trade_invoice_lines')
+      .update({ business_unit: unit })
+      .eq('trade_invoice_id', invoiceId)
+      .in('line_position', positions)
+    if (error) console.error('[ops-api] trade invoice ' + invoiceId + ': division pick not stored:', error.message)
+  }
 }
 
 // P1-05.8: a held work-order line as the holding invoice stores it, the same

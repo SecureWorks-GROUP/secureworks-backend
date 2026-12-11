@@ -1733,6 +1733,18 @@ Tests: `restoration_intake_test.ts`, `restoration_workflow_test.ts`,
 `restoration_workflow_store_test.ts`, the SWRESTO cases in
 `makesafe_intake_auto_allocate_test.ts`.
 
+## A Trade Invoice Line Carries Its Division
+
+Owner, 11 Dec 2026: the crew pick which part of the business each job's lines
+are charged to (Fencing, Temp fencing, Patios, Sheds, Insurance, Restoration),
+starting on the job's own unit. The pick is the Xero Business Unit on the bill
+line and is stored on `trade_invoice_lines.business_unit` (`20261211130000`);
+no pick means the job's rule, as before, and a pick never changes money. The
+week persist functions write a fixed column list, so the pick is stamped after
+them by line position; any new line writer must carry it the same way. One
+rule: `ops-api/trade_line_business_unit.ts`; contract:
+`docs/trade-line-business-unit-v1.md`.
+
 ## A Builder's Order On An Open Restoration Job Lands On It
 
 Behind `feature_flags.restoration_po_approval_auto_v1` (seeded off),
