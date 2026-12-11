@@ -30,6 +30,7 @@
 import { bookingJobIsRestoration, isLiveCrewBooking } from "./trade_booking_visibility.ts";
 import { assertNoMoneyInText } from "./job_additional_work_orders.ts";
 import { RESTORATION_INTAKE_ASSIGNMENT_NOTE } from "./restoration_intake_inspection.ts";
+import { CREW_APP_NAME, openInCrewLine } from "./crew_job_link.ts";
 import { RESTORATION_QUOTE_WORK_ORDER_TITLE } from "./restoration_po_approval.ts";
 import { composeSiteAddress } from "./site_address.ts";
 
@@ -250,17 +251,22 @@ export function tradeVisitText(input: {
   hours: number | null;
   jobId: string;
   hasWorkOrder: boolean;
+  /** Restoration: the trade uses SecureWorks Crew (crew_job_link.ts). */
+  crew?: boolean;
 }): string {
   const when = input.date
     ? `${visitDayWords(input.date)}${input.start ? `, ${input.start}` : ""}`
     : "Date to be arranged with the client. Book it in the app once agreed.";
+  const app = input.crew ? CREW_APP_NAME : "Trade app";
   return [
     `Booked: ${[input.jobNumber, input.clientName].filter(Boolean).join(" - ") || "Job"}`,
     input.site ? `Site: ${input.site}` : "",
     `Date: ${when}`,
     `Visit: ${input.label}${input.hours ? `, ${hoursWords(input.hours)} all inclusive` : ""}`,
-    input.hasWorkOrder ? "Your work order is on the job in the Trade app." : "",
-    `Open in Trade: https://secureworks-group.github.io/secureworks-ux/trade.html#job/${input.jobId}`,
+    input.hasWorkOrder ? `Your work order is on the job in the ${app}.` : "",
+    input.crew
+      ? openInCrewLine(input.jobId)
+      : `Open in Trade: https://secureworks-group.github.io/secureworks-ux/trade.html#job/${input.jobId}`,
   ].filter(Boolean).join("\n");
 }
 
@@ -435,6 +441,7 @@ export async function bookTradeVisit(
       hours: plan.hours,
       jobId: job.id,
       hasWorkOrder: Boolean(workOrder) || coveredBy?.status === "approved",
+      crew: bookingJobIsRestoration(job),
     }), job.id);
   }
 

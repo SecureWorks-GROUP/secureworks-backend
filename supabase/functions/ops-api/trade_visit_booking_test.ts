@@ -132,10 +132,13 @@ Deno.test("text: job, site, day, visit and hours, never an amount", () => {
     hours: 6,
     jobId: JOB_ID,
     hasWorkOrder: true,
+    crew: true,
   });
   assert(message.includes("Date: Fri 11 Dec, 07:00"));
   assert(message.includes("Visit: Set-up visit, 6 hours all inclusive"));
-  assert(message.includes("trade.html#job/" + JOB_ID));
+  assert(message.includes("Your work order is on the job in the SecureWorks Crew app."));
+  assert(message.includes("Open in Crew: https://secureworks-group.github.io/secureworks-ux/crew/#/job/" + JOB_ID));
+  assert(!message.includes("trade.html"));
   assert(!message.includes("$"));
   assertEquals(visitDayWords("2026-12-11"), "Fri 11 Dec");
   assertEquals(visitEndTime("07:00", 6), "13:00");
@@ -171,10 +174,28 @@ Deno.test("book: Jean's undated intake row is dated and confirmed, Marnin's move
   assertEquals(calls.create.length, 0);
   assertEquals(calls.texts.length, 1);
   assert(!calls.texts[0].message.includes("$"));
+  assert(calls.texts[0].message.includes("crew/#/job/" + JOB_ID), "a restoration job's text opens Crew");
   assertEquals(client.events.length, 1);
   assertEquals(client.events[0].event_type, "trade_visit_booked");
   assert(!JSON.stringify(client.events[0]).includes("268"));
   assert(String(out.note).includes("Jean Crous is booked on SWRESTO-261800 for Fri 11 Dec"));
+});
+
+Deno.test("text: other job types keep the old Trade app link", () => {
+  const message = tradeVisitText({
+    jobNumber: "SWF-261800",
+    clientName: null,
+    site: "1 Test St",
+    date: null,
+    start: null,
+    label: "Install",
+    hours: 8,
+    jobId: JOB_ID,
+    hasWorkOrder: true,
+  });
+  assert(message.includes("Your work order is on the job in the Trade app."));
+  assert(message.includes("Open in Trade: https://secureworks-group.github.io/secureworks-ux/trade.html#job/" + JOB_ID));
+  assert(!message.includes("crew/"));
 });
 
 Deno.test("book: his row for that day is reused and confirmed, not doubled", async () => {

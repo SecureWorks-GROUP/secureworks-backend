@@ -139,12 +139,12 @@ Deno.test("the text names the job, site, client, reference, the work, the bookin
   const t = buildRestorationInspectionText(CTX, JEAN, true);
   assert(t.startsWith("Hi Jean, new restoration job SWRESTO-260001 for you and Marnin."));
   assert(t.includes("Client: Test Client, 0400000002"));
-  assert(t.includes("call the client to arrange a time, then book the date in the Trade App"));
+  assert(t.includes("call the client to arrange a time, then book the date in the SecureWorks Crew app"));
   assert(!t.includes("today"));
   assert(t.includes("Site: 1 Test Street, Testville"));
   assert(t.includes("Builder ref: MLB-10001 / PO-20002"));
   assert(t.includes("2 hours ($88)"));
-  assert(t.includes(`trade.html#job/${JOB_ID}`));
+  assert(t.includes(`Open in Crew: https://secureworks-group.github.io/secureworks-ux/crew/#/job/${JOB_ID}`) && !t.includes("trade.html"));
   assert(!buildRestorationInspectionText(CTX, JEAN, false).includes("$88"));
 });
 

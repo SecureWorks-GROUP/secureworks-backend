@@ -44,6 +44,8 @@ Body: `job_id | job_number`, `user_id | trade_name`, `visit`
    `book_restoration_visit` does), else creates one with no job status change
    and no createAssignment text. No date gives an undated confirmed row.
 3. One text to the trade: job, site, day, visit and hours. Never an amount.
+   On a restoration job it names the SecureWorks Crew app and links the job
+   there (`crew_job_link.ts`); every other job keeps the old Trade app link.
 
 A `trade_visit_booked` job event records ids and words only.
 

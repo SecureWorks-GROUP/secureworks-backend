@@ -57,6 +57,7 @@ import {
   roundCents,
 } from "./restoration_workflow.ts";
 import { isRestorationCard } from "./restoration_workflow_store.ts";
+import { CREW_APP_NAME, openInCrewLine } from "./crew_job_link.ts";
 import { composeSiteAddress } from "./site_address.ts";
 
 export const RESTORATION_PO_APPROVAL_FLAG = "restoration_po_approval_auto_v1";
@@ -483,9 +484,9 @@ export function buildRestorationTradeText(input: {
     input.siteAddress ? `Site: ${input.siteAddress}` : "",
     client ? `Client: ${client}` : "",
     `Your work order ${input.woNumber} is approved: works visit ${input.worksHours} hours (set-up, strip-out, equipment and tip run) and one return visit ${input.returnHours} hours (final readings and equipment pick-up).`,
-    "Please call the client to book the works, then book the date in the Trade App. The scope, photos and drying plan are on the work order.",
+    `Please call the client to book the works, then book the date in the ${CREW_APP_NAME}. The scope, photos and drying plan are on the work order.`,
     "Do not touch the plumbing, and nothing beyond the quoted strip-out.",
-    `Open in Trade: https://secureworks-group.github.io/secureworks-ux/trade.html#job/${input.jobId}`,
+    openInCrewLine(input.jobId),
   ].filter(Boolean).join("\n");
 }
 

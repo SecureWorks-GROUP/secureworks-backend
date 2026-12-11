@@ -36,6 +36,7 @@
 // scope text keeps the earlier behaviour.
 
 import { readRestorationScope } from "./restoration_workflow.ts";
+import { CREW_APP_NAME, openInCrewLine } from "./crew_job_link.ts";
 
 export const RESTORATION_INSPECTION_HOURS = 2;
 export const RESTORATION_INSPECTION_RATE_EX = 44;
@@ -161,11 +162,11 @@ export function buildRestorationInspectionText(
     restorationIntakeIsInspection(ctx)
       ? "Job: moisture inspection, readings, photos and room scan for the report and quote."
       : "Job: the builder's work order is on the job in the app. The office will set your work order.",
-    "Please call the client to arrange a time, then book the date in the Trade App.",
+    `Please call the client to arrange a time, then book the date in the ${CREW_APP_NAME}.`,
     workOrderApproved
       ? `Your work order is approved: ${RESTORATION_INSPECTION_HOURS} hours ($${RESTORATION_INSPECTION_AGREED_EX}).`
       : "",
-    `Open in Trade: https://secureworks-group.github.io/secureworks-ux/trade.html#job/${ctx.jobId}`,
+    openInCrewLine(ctx.jobId),
   ].filter(Boolean).join("\n");
 }
 
