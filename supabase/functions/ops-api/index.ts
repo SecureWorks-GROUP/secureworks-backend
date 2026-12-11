@@ -5846,6 +5846,7 @@ export const OPS_API_CRON_SERVICE_ROLE_CLAIM_ACTIONS: ReadonlySet<string> = new 
   'makesafe_status_shadow_refresh', // trigger_makesafe_status_shadow_refresh (sw_service_key())
   'dispatch_v2_replies_scan', // trigger_dispatch_v2_replies_scan, cron dispatch-v2-replies-scan (sw_service_key())
   'work_order_pack_drain', // trigger_work_order_pack_drain, cron work-order-pack-drain (sw_service_key())
+  'restoration_visit_watch', // trigger_restoration_visit_watch, cron restoration-visit-watch (sw_service_key())
 ])
 
 // The supplier reply scan, as cron dispatch-v2-replies-scan runs it: the scan
