@@ -24,6 +24,7 @@ import {
   restorationPhase,
 } from "./restoration_workflow.ts";
 import { isLiveCrewBooking } from "./trade_booking_visibility.ts";
+import { composeSiteAddress } from "./site_address.ts";
 import {
   buildVisitNotice,
   finishedVisits,
@@ -356,9 +357,7 @@ function jobLine(job: any) {
     id: job.id,
     job_number: job.job_number || null,
     client_name: job.client_name || null,
-    site: [text(job.site_address), text(job.site_suburb)].filter(Boolean).join(
-      ", ",
-    ) || null,
+    site: composeSiteAddress(job.site_address, job.site_suburb) || null,
     status: job.status || null,
   };
 }

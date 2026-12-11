@@ -57,6 +57,7 @@ import {
   roundCents,
 } from "./restoration_workflow.ts";
 import { isRestorationCard } from "./restoration_workflow_store.ts";
+import { composeSiteAddress } from "./site_address.ts";
 
 export const RESTORATION_PO_APPROVAL_FLAG = "restoration_po_approval_auto_v1";
 export const RESTORATION_PO_LANDED_EVENT = "restoration_po_landed_on_job";
@@ -703,7 +704,7 @@ export async function draftRestorationQuoteWorkOrder(
     .select("external_ref, requesting_company_name").eq("job_id", jobId).maybeSingle();
   const draft = buildRestorationQuoteWorkOrder({
     jobNumber: job.job_number || null,
-    siteAddress: [text(job.site_address), text(job.site_suburb)].filter(Boolean).join(", ") || null,
+    siteAddress: composeSiteAddress(job.site_address, job.site_suburb) || null,
     builderName: builderDisplayName(detail),
     claimRef: text(detail?.external_ref) || null,
     clientName: text(job.client_name) || null,
@@ -719,7 +720,7 @@ export async function draftRestorationQuoteWorkOrder(
     agreed_labour_ex: draft.agreed_labour_ex,
     scope_items: draft.scope_items,
     special_instructions: draft.special_instructions,
-    site_address: [text(job.site_address), text(job.site_suburb)].filter(Boolean).join(", ") || null,
+    site_address: composeSiteAddress(job.site_address, job.site_suburb) || null,
     trade_name: trade.name,
     classification: "restoration",
   };
@@ -1045,7 +1046,7 @@ export async function approveQuoteWorkOrderAndTextTrade(
       tradeName: trade.name,
       jobNumber: job.job_number || null,
       jobId: job.id,
-      siteAddress: [text(job.site_address), text(job.site_suburb)].filter(Boolean).join(", ") || null,
+      siteAddress: composeSiteAddress(job.site_address, job.site_suburb) || null,
       clientName: text(job.client_name) || null,
       clientPhone: text(job.client_phone) || null,
       woNumber: approved.workOrder.wo_number,
