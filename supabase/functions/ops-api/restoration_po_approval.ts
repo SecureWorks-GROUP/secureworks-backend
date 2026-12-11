@@ -91,10 +91,9 @@ export const RESTORATION_QUOTE_WO_DRAFTED_EVENT = "restoration_quote_work_order_
 export const RESTORATION_PO_TRADE_TEXT_EVENT = "restoration_po_trade_texted";
 /** The owner's standing rule approves the drafted work order as this approver. */
 export const RESTORATION_PO_APPROVER_EMAIL = "marnin@secureworkswa.com.au";
-/** The owner's phone is read from these sign-ins, in order. */
+/** The owner's phone is read from this sign-in: Marnin only, never Jan (11 Dec 2026). */
 export const RESTORATION_PO_OWNER_EMAILS: readonly string[] = [
   "marnin@secureworkswa.com.au",
-  "jan@secureworkswa.com.au",
 ];
 
 const DEAD_JOB_STATUSES = new Set([
