@@ -50,9 +50,12 @@ export const RESTORATION_RETURN_REMINDER_EVENT =
 export const RESTORATION_VISIT_LOOKBACK_HOURS = 48;
 const SCAN_LIMIT = 100;
 
-/** Who hears about a finished visit: these sign-ins' phone and email, in order (owner, 11 Dec 2026). */
+/**
+ * Who hears about a finished visit: this sign-in's phone and email. Marnin
+ * only (his word, 11 Dec 2026: "alerts go to marnin not to jan"); with no
+ * phone on his sign-in the alert is emailed and not texted to anyone else.
+ */
 export const RESTORATION_VISIT_NOTIFY_LOGINS: readonly string[] = [
-  "jan@secureworkswa.com.au",
   "marnin@secureworkswa.com.au",
 ];
 

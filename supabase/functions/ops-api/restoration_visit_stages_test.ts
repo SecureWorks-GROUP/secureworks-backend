@@ -478,7 +478,7 @@ function demoTables(flagOn: boolean) {
     users: [
       {
         id: "owner-1",
-        email: "jan@secureworkswa.com.au",
+        email: "marnin@secureworkswa.com.au",
         phone: "+61400000000",
       },
       {
@@ -601,7 +601,7 @@ Deno.test("restoration visits: live sends one text and one email, once", async (
     /^\+61400000000 Restoration: Setup and demo visit submitted on DEMO-0001 Sampleton\./,
   );
   assertEquals(emails, [
-    "jan@secureworkswa.com.au DEMO-0001 Sampleton: setup and demo visit submitted",
+    "marnin@secureworkswa.com.au DEMO-0001 Sampleton: setup and demo visit submitted",
   ]);
   assertEquals(db.tables.restoration_visit_notices[0].status, "sent");
   assertEquals(

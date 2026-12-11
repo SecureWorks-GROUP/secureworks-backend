@@ -63,8 +63,11 @@ drafted the documents) keeps the stage owed and says it waits on the owner.
 - `restoration_visit_mark` (POST; staff or server key with `operator_email`).
   `stage`, `status` done | skipped | drafted, optional `visit_ref` and `note`.
 
-Who hears about it: `RESTORATION_VISIT_NOTIFY_LOGINS`, the first sign-in's
-email and the first phone found on those sign-ins.
+Who hears about it: `RESTORATION_VISIT_NOTIFY_LOGINS`, today Marnin only
+(11 Dec 2026, "alerts go to marnin not to jan"): his sign-in's email, and its
+phone when one is set. With no phone on his sign-in the alert is emailed only;
+it never falls back to anyone else's phone. The purchase order alert
+(`RESTORATION_PO_OWNER_EMAILS`) follows the same rule.
 
 ## What it never does
 
