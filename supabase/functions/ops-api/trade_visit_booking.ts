@@ -12,6 +12,11 @@
 //      through addJobWorkOrderAction, so every fence there holds (owner
 //      directed approval, an approved main work order, no money in words).
 //      A refusal here stops before any booking is written.
+//      On a restoration job whose trade already holds the quoted works work
+//      order ("Restoration works", drafted with the quote: works visit plus
+//      return visit), a set-up, works or pick-up visit adds NO second work
+//      order (end-to-end test, 11 Dec 2026: the quote's hours were paid
+//      twice). work_order:true still forces one.
 //   2. the booking: a CONFIRMED job_assignments row for the trade, so it is
 //      in their app (a tentative row is hidden from My Jobs, see
 //      trade_booking_visibility.ts). It reuses their row for that day, else
@@ -25,6 +30,7 @@
 import { bookingJobIsRestoration, isLiveCrewBooking } from "./trade_booking_visibility.ts";
 import { assertNoMoneyInText } from "./job_additional_work_orders.ts";
 import { RESTORATION_INTAKE_ASSIGNMENT_NOTE } from "./restoration_intake_inspection.ts";
+import { RESTORATION_QUOTE_WORK_ORDER_TITLE } from "./restoration_po_approval.ts";
 
 /** Jean's restoration rate, $40 an hour plus 12% super, as every restoration work order is priced. */
 export const RESTORATION_TRADE_HOURLY_INC_SUPER = 44.8;
@@ -34,6 +40,13 @@ export const TRADE_VISIT_MAX_DAYS_BACK = 30;
 export const TRADE_VISIT_MAX_HOURS = 24;
 
 export type TradeVisitKind = "setup" | "check" | "pickup" | "works" | "other";
+
+/**
+ * The visits the quoted restoration works work order already pays for: its
+ * two parts are the works visit (set-up, strip-out, drying equipment) and the
+ * return visit (final readings and pick-up). A check-up is an extra visit.
+ */
+export const QUOTE_WORK_ORDER_COVERS: ReadonlySet<TradeVisitKind> = new Set(["setup", "works", "pickup"]);
 
 export const TRADE_VISITS: Record<TradeVisitKind, { label: string; hours: number | null; words: string }> = {
   setup: {
@@ -297,6 +310,24 @@ async function readTrade(client: any, body: any, orgId: string | null): Promise<
   return rows[0];
 }
 
+/**
+ * The trade's quoted works work order on this job (draft or approved), or
+ * null. An unreadable read refuses: guessing "none" would pay the visit twice.
+ */
+async function readQuotedWorksWorkOrder(client: any, jobId: string, tradeId: string): Promise<any | null> {
+  const { data, error } = await client.from("work_orders")
+    .select("id, wo_number, status, title, assigned_user_id, kind")
+    .eq("job_id", jobId).eq("kind", "additional").eq("assigned_user_id", tradeId);
+  if (error) {
+    throw new TradeVisitRefusal("work_orders_unreadable", "The job's work orders could not be read, so nothing was booked.", 503);
+  }
+  const rows = (data || []).filter((row: any) =>
+    row.title === RESTORATION_QUOTE_WORK_ORDER_TITLE && text(row.assigned_user_id) === tradeId &&
+    ["draft", "approved"].includes(text(row.status))
+  );
+  return rows.find((row: any) => row.status === "approved") || rows[0] || null;
+}
+
 /** WRITE. Book a trade for a visit: work order, confirmed booking, one text. */
 export async function bookTradeVisit(
   client: any,
@@ -319,7 +350,11 @@ export async function bookTradeVisit(
 
   // 1. The work order. Refused here means nothing was booked.
   let workOrder: any = null;
-  if (plan.workOrder) {
+  const coveredBy = plan.workOrder && body?.work_order !== true && bookingJobIsRestoration(job) &&
+      QUOTE_WORK_ORDER_COVERS.has(plan.visit)
+    ? await readQuotedWorksWorkOrder(client, job.id, trade.id)
+    : null;
+  if (plan.workOrder && !coveredBy) {
     const result = await deps.addWorkOrder({
       job_id: job.id,
       title: plan.workOrder.title,
@@ -398,7 +433,7 @@ export async function bookTradeVisit(
       label: plan.label,
       hours: plan.hours,
       jobId: job.id,
-      hasWorkOrder: Boolean(workOrder),
+      hasWorkOrder: Boolean(workOrder) || coveredBy?.status === "approved",
     }), job.id);
   }
 
@@ -418,6 +453,7 @@ export async function bookTradeVisit(
       booking: mode,
       work_order_id: workOrder?.id || null,
       wo_number: workOrder?.wo_number || null,
+      covered_by_work_order_id: coveredBy?.id || null,
       text_sent: textSent,
     },
   });
@@ -437,11 +473,18 @@ export async function bookTradeVisit(
     booking: mode,
     bookings: booked,
     work_order: workOrder,
+    covered_by_work_order: coveredBy
+      ? { id: coveredBy.id, wo_number: coveredBy.wo_number || null, status: coveredBy.status || null }
+      : null,
     text_sent: textSent,
     text_skipped: textSkipped,
     note: `${who} is booked on ${job.job_number || "the job"} for ${when}: ${plan.label}` +
       (plan.hours ? `, ${hoursWords(plan.hours)}` : "") + "." +
-      (workOrder ? ` ${workOrder.wo_number} is ${workOrder.status}.` : " No work order was added.") +
+      (workOrder
+        ? ` ${workOrder.wo_number} is ${workOrder.status}.`
+        : coveredBy
+        ? ` No new work order: ${coveredBy.wo_number || "the quoted works work order"} (${coveredBy.status}) already covers this visit.`
+        : " No work order was added.") +
       (textSent ? " Texted." : textSkipped ? ` Not texted (${textSkipped}).` : " The text did not go."),
   };
 }
