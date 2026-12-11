@@ -3,9 +3,14 @@ import {
   JOB_WAIVER_TEMPLATES,
   JOB_WAIVER_SIGNED_EVENT,
   JobWaiverError,
+  createWaiverLinkAction,
+  cancelWaiverLinkAction,
   listJobWaiversAction,
+  readWaiverLinkPublicAction,
+  signWaiverLinkAction,
   submitJobWaiverAction,
   validateJobWaiverSubmission,
+  waiverLinkMessage,
 } from './job_waivers.ts'
 import {
   buildWaiverPdfFileName,
@@ -41,6 +46,7 @@ function makeFakeClient(initialJob?: Record<string, unknown> | null) {
       type: 'restoration',
     }],
     job_waivers: [] as Array<Record<string, unknown>>,
+    job_waiver_links: [] as Array<Record<string, unknown>>,
     job_media: [] as Array<Record<string, unknown>>,
     job_documents: [] as Array<Record<string, unknown>>,
     job_events: [] as Array<Record<string, unknown>>,
@@ -81,6 +87,25 @@ function makeFakeClient(initialJob?: Record<string, unknown> | null) {
         order(_col: string, _opts?: Record<string, unknown>) {
           return Promise.resolve({ data: applyFilters(), error: null })
         },
+        update(patch: Record<string, unknown>) {
+          const upd = {
+            eq(col: string, val: unknown) {
+              filters.push({ col, val })
+              return upd
+            },
+            select(_cols: string) {
+              const hit = applyFilters()
+              for (const row of hit) Object.assign(row, patch)
+              return Promise.resolve({ data: hit.map((r) => ({ ...r })), error: null })
+            },
+            then(resolve: (v: unknown) => unknown) {
+              const hit = applyFilters()
+              for (const row of hit) Object.assign(row, patch)
+              return Promise.resolve({ data: null, error: null }).then(resolve)
+            },
+          }
+          return upd
+        },
         maybeSingle() {
           const found = applyFilters()[0] ?? null
           return Promise.resolve({ data: found, error: null })
@@ -110,8 +135,9 @@ function makeFakeClient(initialJob?: Record<string, unknown> | null) {
   return { client, state }
 }
 
-Deno.test('job waivers: all 4 templates exist, use SecureWorks Group branding, and contain no em/en dashes', () => {
+Deno.test('job waivers: all 5 templates exist, use SecureWorks Group branding, and contain no em/en dashes', () => {
   assertEquals(JOB_WAIVER_TEMPLATES.map((t) => t.type), [
+    'authority_to_proceed',
     'restoration_equipment',
     'invasive_access',
     'refusal_of_works',
@@ -238,7 +264,8 @@ Deno.test('job waivers: submit files protected signature, visible PDF, audit rec
   // List returns templates + newly signed waiver
   const listed = await listJobWaiversAction(client, JOB_ID, ORG_ID)
   assertEquals(listed.ok, true)
-  assertEquals(listed.templates.length, 4)
+  assertEquals(listed.templates.length, 5)
+  assertEquals(listed.signer_roles.map((r: { value: string }) => r.value), ['insured', 'authorised_representative'])
   assertEquals(listed.waivers.length, 1)
   assertEquals(listed.waivers[0].signer_name, 'Sam Sample')
 })
@@ -249,5 +276,138 @@ Deno.test('job waivers: PDF helpers strip em dashes and format AWST timestamps',
   assertEquals(
     buildWaiverPdfFileName('SWRESTO-261999', 'invasive_access', WAIVER_ID),
     'Waiver_SWRESTO-261999_invasive_access_55555555.pdf',
+  )
+})
+
+Deno.test('job waivers: a tenant or site contact can never sign', () => {
+  for (const role of ['tenant', 'site_contact']) {
+    let code = ''
+    try {
+      validateJobWaiverSubmission({
+        job_id: JOB_ID,
+        request_id: REQ_ID,
+        waiver_type: 'invasive_access',
+        signer_name: 'Sam Sample',
+        signer_role: role,
+        acknowledged: true,
+        signature_png: makeValidPngDataUrl(),
+      })
+    } catch (e) {
+      code = e instanceof JobWaiverError ? e.code : ''
+    }
+    assertEquals(code, 'signer_not_authorised', role)
+  }
+})
+
+Deno.test('job waivers: the authority form needs the technician signature too', () => {
+  const base = {
+    job_id: JOB_ID,
+    request_id: REQ_ID,
+    waiver_type: 'authority_to_proceed',
+    signer_name: 'Sam Sample',
+    signer_role: 'insured',
+    acknowledged: true,
+    signature_png: makeValidPngDataUrl(),
+  }
+  let code = ''
+  try {
+    validateJobWaiverSubmission(base)
+  } catch (e) {
+    code = e instanceof JobWaiverError ? e.code : ''
+  }
+  assertEquals(code, 'technician_signature_required')
+  const ok = validateJobWaiverSubmission(
+    { ...base, technician_signature_png: makeValidPngDataUrl() },
+    { technicianFallbackName: 'Jean Tech' },
+  )
+  assertEquals(ok.technician?.name, 'Jean Tech')
+})
+
+Deno.test('job waivers: a link is made, read, signed once, replays, and refuses a second signer', async () => {
+  const { client, state } = makeFakeClient()
+  const png = makeValidPngDataUrl()
+  const actor = { userId: USER_ID, orgId: ORG_ID, name: 'Jean Tech' }
+  const token = 'tok_' + 'a'.repeat(40)
+  const deps = {
+    newId: () => WAIVER_ID,
+    newToken: () => token,
+    nowIso: () => new Date().toISOString(),
+    renderPdf: (input: { jobNumber: string; waiverType: string; waiverId: string }) =>
+      Promise.resolve({
+        bytes: new TextEncoder().encode('%PDF-1.4 fake'),
+        fileName: buildWaiverPdfFileName(input.jobNumber, input.waiverType, input.waiverId),
+      }),
+  }
+  const made = await createWaiverLinkAction(client, {
+    job_id: JOB_ID,
+    request_id: REQ_ID,
+    waiver_type: 'authority_to_proceed',
+    custom_notes: 'Lift carpet in bedroom 2.',
+    technician_signature_png: png,
+  }, actor, deps)
+  assertEquals(made.ok, true)
+  assertEquals(made.sms_sent, false)
+  assertEquals(made.link.url?.endsWith(`sign-waiver.html?t=${token}`), true)
+  assertEquals(made.message_text.startsWith('Hi Sam, it\'s Jean from SecureWorks Group.'), true)
+  assertEquals(/[\u2013\u2014]/.test(made.message_text), false)
+  assertEquals(state.job_waivers.length, 0)
+
+  const again = await createWaiverLinkAction(client, {
+    job_id: JOB_ID,
+    request_id: REQ_ID,
+    waiver_type: 'authority_to_proceed',
+    technician_signature_png: png,
+  }, actor, deps)
+  assertEquals(again.idempotent_replay, true)
+  assertEquals(state.job_waiver_links.length, 1)
+
+  const read = await readWaiverLinkPublicAction(client, token)
+  assertEquals(read.status, 'pending')
+  assertEquals(read.technician_signed, true)
+  assertEquals(read.waiver.clauses.length, 6)
+  assertEquals(JSON.stringify(read).includes('technician_signature_png'), false)
+
+  const signBody = {
+    token,
+    request_id: '66666666-6666-4666-8666-666666666666',
+    signer_name: 'Sam Sample',
+    signer_role: 'insured',
+    acknowledged: true,
+    signature_png: png,
+  }
+  const signed = await signWaiverLinkAction(client, signBody, { ip: '203.0.113.5', userAgent: 'test' }, deps)
+  assertEquals(signed.ok, true)
+  assertEquals(state.job_waivers.length, 1)
+  assertEquals(state.job_waivers[0].signed_via, 'link')
+  assertEquals(state.job_waivers[0].technician_name, 'Jean Tech')
+  assertEquals(state.job_waivers[0].signer_ip, '203.0.113.5')
+  assertEquals(state.job_media.length, 2)
+  assertEquals(state.job_waiver_links[0].status, 'signed')
+
+  const replay = await signWaiverLinkAction(client, signBody, { ip: null, userAgent: null }, deps)
+  assertEquals(replay.idempotent_replay, true)
+  assertEquals(state.job_waivers.length, 1)
+
+  await assertRejects(
+    () => signWaiverLinkAction(client, { ...signBody, request_id: '77777777-7777-4777-8777-777777777777' }, { ip: null, userAgent: null }, deps),
+    JobWaiverError,
+    'already been signed',
+  )
+  await assertRejects(
+    () => signWaiverLinkAction(client, { ...signBody, signer_role: 'tenant' }, { ip: null, userAgent: null }, deps),
+    JobWaiverError,
+    'tenant',
+  )
+  await assertRejects(
+    () => cancelWaiverLinkAction(client, { link_id: state.job_waiver_links[0].id }, actor),
+    JobWaiverError,
+    'already signed',
+  )
+})
+
+Deno.test('job waivers: link message reads plainly without a client name', () => {
+  assertEquals(
+    waiverLinkMessage({ clientName: '', technicianName: '', title: 'Authority to Proceed, Remove and Dispose', siteAddress: '', url: 'https://x' }),
+    "Hi, it's SecureWorks Group. Please read and sign the Authority to Proceed, Remove and Dispose here: https://x",
   )
 })
