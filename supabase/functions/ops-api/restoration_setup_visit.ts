@@ -140,7 +140,10 @@ export function readSetupVisit(planRaw: unknown): SetupVisitRecord | null {
     const e = record(raw);
     const id = text(e.id);
     if (!id) continue;
-    if (e.removed != null && e.removed !== "") continue;
+    // A unit collected at or before the setup visit was never on hire from it;
+    // one collected later (a check-up, the completion visit) still was.
+    const removedAt = text(e.removed) ? visits.findIndex((v) => text(v.id) === text(e.removed)) : -1;
+    if (text(e.removed) && (removedAt < 0 || removedAt <= visits.indexOf(visit))) continue;
     const status = text(e.status);
     const wasPlanned = e.wasPlanned === true || status === "planned" || status === "not_needed";
     const placedHere = text(e.placed) === visitId;
@@ -164,7 +167,13 @@ export function readSetupVisit(planRaw: unknown): SetupVisitRecord | null {
   const removals = list(markup.removals).map(record);
   const left = removals.filter((x) => text(x.status) !== "done");
   const stored = text(setup.stripOut);
-  const strip: SetupStripOut = removals.length
+  // Once the visit is finished, claim 1 stays as it was billed: the editor
+  // freezes the strip-out state in setup.counts.stripOut, so a strip-out done
+  // later (at the completion visit) does not move it.
+  const frozen = text(setup.completedAt) ? text(record(setup.counts).stripOut) : "";
+  const strip: SetupStripOut = frozen === "done" || frozen === "later" || frozen === "none"
+    ? frozen
+    : removals.length
     ? (left.length ? (stored === "later" ? "later" : null) : "done")
     : (stored === "none" || stored === "later" || stored === "done" ? stored : null);
 
