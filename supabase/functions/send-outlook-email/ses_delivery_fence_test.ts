@@ -148,6 +148,101 @@ Deno.test("Outlook forward binds opaque attachments to the stored source job", a
   );
 });
 
+// Owner-directed forward (owner, 11 Dec 2026): his instruction is the anchor,
+// so a source this system never stored may go; the stored-job rules stay.
+const OWNER_FORWARD = {
+  action: "forward",
+  message_id: "graph-sent-item-1",
+  mailbox: "admin@secureworkswa.com.au",
+  to_email: "accounts@builder.example",
+  owner_directed: true,
+  owner_instruction: "forward the invoice email to their accounts team again",
+};
+
+Deno.test("owner-directed forward sends a source this system never stored", async () => {
+  // A Sent Items copy has no inbox row and no job: allowed with the owner's words.
+  await assertOutlookSesDeliveryAllowed(clientFor({}), { ...OWNER_FORWARD });
+  // A named job is still checked when the source has none stored.
+  await assertOutlookSesDeliveryAllowed(
+    clientFor({ job: { id: JOB_ID, type: "makesafe", job_number: "SWRESTO-1" } }),
+    { ...OWNER_FORWARD, job_id: JOB_ID },
+  );
+  // A group post that intake never drafted is allowed the same way.
+  await assertOutlookSesDeliveryAllowed(clientFor({}), {
+    action: "forward",
+    group: "ses@secureworkswa.com.au",
+    thread_id: "thread-1",
+    post_id: "post-1",
+    to_email: "accounts@builder.example",
+    owner_directed: true,
+    owner_instruction: "forward that post to their accounts team",
+  });
+});
+
+Deno.test("owner-directed forward of a stored job's message keeps that job", async () => {
+  const stored = {
+    inbox: { job_id: JOB_ID, mailbox: "admin@secureworkswa.com.au" },
+    job: { id: JOB_ID, type: "makesafe", job_number: "SWRESTO-1" },
+  };
+  // No job_id: the stored job is the anchor and is checked.
+  await assertOutlookSesDeliveryAllowed(clientFor(stored), { ...OWNER_FORWARD });
+  await assertOutlookSesDeliveryAllowed(clientFor(stored), { ...OWNER_FORWARD, job_id: JOB_ID });
+
+  const decoy = await refusal(clientFor(stored), {
+    ...OWNER_FORWARD,
+    job_id: "20000000-0000-4000-8000-000000000002",
+  });
+  assertEquals(decoy.status, 409);
+  assertEquals(decoy.refusal.code, "pdf_provenance_required");
+
+  const otherMailbox = await refusal(clientFor(stored), {
+    ...OWNER_FORWARD,
+    mailbox: "marnin@secureworkswa.com.au",
+  });
+  assertEquals(otherMailbox.status, 409);
+  assertEquals(otherMailbox.refusal.code, "pdf_provenance_required");
+
+  // A stored job that cannot be read fails closed.
+  const missingJob = await refusal(
+    clientFor({ inbox: stored.inbox, job: null }),
+    { ...OWNER_FORWARD },
+  );
+  assertEquals(missingJob.status, 503);
+  assertEquals(missingJob.refusal.code, "sealed_ses_fence_check_failed");
+});
+
+Deno.test("owner-directed forward refuses without his words, a source, or a readable lookup", async () => {
+  for (
+    const [name, overrides, code, status] of [
+      ["no words", { owner_instruction: "  " }, "owner_instruction_required", 409],
+      ["short words", { owner_instruction: "fwd it" }, "owner_instruction_required", 409],
+      ["not a string", { owner_instruction: 42 }, "owner_instruction_required", 409],
+      ["blank job_id", { job_id: "  " }, "pdf_provenance_required", 409],
+      ["no message", { message_id: "" }, "pdf_provenance_required", 409],
+      ["no mailbox", { mailbox: "" }, "pdf_provenance_required", 409],
+    ] as Array<[string, Record<string, unknown>, string, number]>
+  ) {
+    const error = await refusal(clientFor({}), { ...OWNER_FORWARD, ...overrides });
+    assertEquals(error.status, status, name);
+    assertEquals(error.refusal.code, code, name);
+  }
+  const lookup = await refusal(clientFor({ inboxError: "inbox unavailable" }), { ...OWNER_FORWARD });
+  assertEquals(lookup.status, 503);
+  assertEquals(lookup.refusal.code, "sealed_ses_fence_check_failed");
+
+  // owner_directed must be a real boolean; a string never opens the path.
+  await assertRejects(
+    () => assertOutlookSesDeliveryAllowed(clientFor({}), { ...OWNER_FORWARD, owner_directed: "true" }),
+  );
+  // Without the flag the unchanged rule still needs a stored job.
+  const unflagged = await refusal(clientFor({}), {
+    ...OWNER_FORWARD,
+    owner_directed: false,
+  });
+  assertEquals(unflagged.status, 409);
+  assertEquals(unflagged.refusal.code, "pdf_provenance_required");
+});
+
 Deno.test("Outlook refuses an unlinked ACCREC before Graph delivery", async () => {
   const error = await refusal(
     clientFor({
