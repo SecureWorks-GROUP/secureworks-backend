@@ -21,6 +21,7 @@ import { OfficeTradeInvoiceError, type OfficeTradeInvoiceRequest, recordOfficeTr
 import { presentInvoiceJobPickerRow, readInvoiceAnyJobPermission } from './trade_invoice_job_picker.ts'
 import { addMyselfToJob, jobsNearMe, SelfAddError, SELF_ADDED_CONTACT_ACCESS_FILTER, bookingGrantsContactAccess, contactFreeJob } from './trade_self_add.ts'
 import { SelfAllocationRefusal, selfAllocateForInvoice } from './trade_self_allocation.ts'
+import { SelfBookingRefusal, selfBookJob, selfUnbookJob } from './trade_self_booking.ts'
 import { readMySavingsGoal, setMySavingsGoal } from './trade_savings_goal.ts'
 import {
   isWorkOrderInvoiceItem,
@@ -5560,6 +5561,10 @@ const OPS_API_PROFILE_SCOPED_JWT_ACTIONS = new Set([
   // for the signed-in trade, inside their company.
   'trade_invoice_job_modes',
   'self_allocate_for_invoice',
+  // A trade books or unbooks themselves on any job in their company, today or
+  // ahead (trade_self_booking.ts, Jan 11 Dec 2026). Caller only.
+  'self_book_job',
+  'self_unbook_job',
   // A trade books the first visit on a restoration job they are on
   // (restoration_visit_booking.ts, owner 20 Nov 2026).
   'book_restoration_visit',
@@ -14338,6 +14343,8 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       case 'waive_neighbour_signoff':
       case 'log_my_job_hours':
       case 'self_allocate_for_invoice':
+      case 'self_book_job':
+      case 'self_unbook_job':
       case 'book_restoration_visit':
       case 'trade_invoice_job_modes':
       case 'create_group_work_order':
@@ -14563,6 +14570,31 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
               }))
             } catch (error) {
               if (error instanceof SelfAllocationRefusal) {
+                return json({ ok: false, error: error.message, code: error.code }, error.status)
+              }
+              throw error
+            }
+          }
+          // Jan, 11 Dec 2026: any trade books themselves on any job in their
+          // company for today or days ahead, and takes off a day they booked
+          // (trade_self_booking.ts). Only ever the caller; never texts anyone.
+          case 'self_book_job':
+          case 'self_unbook_job': {
+            if (req.method !== 'POST') return json({ error: `${action} requires POST` }, 405)
+            const trade = { id: tradeUser.id, orgId: tradeUser.orgId, name: await tradeDisplayName(client, tradeUser) }
+            try {
+              if (action === 'self_book_job') {
+                return json(await selfBookJob(client, { body, trade }, {
+                  findExisting: (jobId, userId, day) => findActiveAssignmentForUserDate(client, jobId, userId, day),
+                  createAssignment: (assignmentBody) => createAssignment(client, assignmentBody),
+                  isUserDateConflict: isAssignmentUserDateConflict,
+                }))
+              }
+              return json(await selfUnbookJob(client, { body, trade }, {
+                deleteAssignment: (assignmentBody) => deleteAssignment(client, assignmentBody),
+              }))
+            } catch (error) {
+              if (error instanceof SelfBookingRefusal) {
                 return json({ ok: false, error: error.message, code: error.code }, error.status)
               }
               throw error

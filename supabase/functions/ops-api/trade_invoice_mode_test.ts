@@ -779,6 +779,28 @@ handlerTest("self_allocate_for_invoice: a plain trade passes the front door (the
   assertEquals(out.body.code, "self_allocate_job_not_found");
 });
 
+handlerTest("self_book_job: a plain trade passes the front door (the route decides)", async () => {
+  const out = await call("self_book_job", {
+    method: "POST",
+    role: "installer",
+    body: { job_id: FOREIGN, dates: [perthToday(new Date(Date.now() + 3 * 86_400_000))] },
+  });
+  assert(out.body.code !== "operator_access_required", JSON.stringify(out.body));
+  assertEquals(out.status, 404, JSON.stringify(out.body));
+  assertEquals(out.body.code, "self_book_job_not_found");
+});
+
+handlerTest("self_unbook_job: a plain trade passes the front door; someone else's booking is not found", async () => {
+  const out = await call("self_unbook_job", {
+    method: "POST",
+    role: "installer",
+    body: { assignment_id: "00000000-0000-4000-8000-0000000000aa" },
+  });
+  assert(out.body.code !== "operator_access_required", JSON.stringify(out.body));
+  assertEquals(out.status, 404, JSON.stringify(out.body));
+  assertEquals(out.body.code, "self_unbook_not_found");
+});
+
 handlerTest("submit_trade_invoice: retired, 410 use_weekly_invoice", async () => {
   const out = await call("submit_trade_invoice", {
     method: "POST",
