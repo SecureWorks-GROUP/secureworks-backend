@@ -27,6 +27,7 @@ Calls a day not knowable from code are read by the director from the provider us
 | 15 | J src/orchestrator/commitment-detector-v2.ts:27 | getAnthropic | Anthropic / claude-haiku-4-5-20251001 | Detects promises in messages | not determined | Switch off: notes reader replaces it; delete if caller search clear | No: client requires key |
 | 16 | J src/automation/context-extractor.ts:59; J src/automation/context-fact-extractor.ts:84; J src/automation/context-fact-extractor-v2.ts:285 | anth | Anthropic / claude-haiku-4-5-20251001 | Older fact extractors | not determined | Switch off: retired fact lanes; preserve shared subscription helpers | No for paid classifier; injected subscription classifier is separate |
 | 17 | J src/agent.ts:45; J src/channels/email/email-processor.ts:58; J src/workers/memory-consolidation.ts:38 | <module> | Anthropic / per-module chat, triage and consolidation configuration | Chat, email triage and memory consolidation | per chat, email and consolidation run | Moved by P4-08.2, P4-08.3 and P4-08.5; cutover not observed here | No for old engine; use follow-up cutovers |
+| 18 | B supabase/functions/scope-voice/index.ts#scope-voice-fill | readScope | Anthropic / claude-opus-5-5 (SCOPE_VOICE_MODEL) | Fence scope tool: turns what the scoper said into the scope form's facts | per Build it tap on the fence page | Keep: voice-to-scope (TK-S30) | Yes: the button says the AI key is not set; scopes are still entered by hand |
 
 ## Row 3: caller finding
 

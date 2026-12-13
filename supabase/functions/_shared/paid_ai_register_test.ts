@@ -318,8 +318,8 @@ Deno.test("paid AI inventory covers the tree and refuses unlisted calls or stale
       `line-shifted ${opsApiFile} failed: ${shiftedFailures.join("; ")}`,
     );
   }
-  if (entries.length !== 17) {
-    failures.push(`expected 17 rows, got ${entries.length}`);
+  if (entries.length !== 18) {
+    failures.push(`expected 18 rows, got ${entries.length}`);
   }
   if (failures.length) throw new Error(failures.join("\n"));
 });
