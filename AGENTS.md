@@ -1707,7 +1707,10 @@ actions `restoration_*`. What must not regress:
   `feature_flags.restoration_sales_account_v1` is on
   (`_shared/restoration_sales_account.ts`, at the Xero boundary in
   `createInvoice`, `updateInvoice` and the make-safe draft revise; the SES
-  obligation still records 210).
+  obligation still records 210). A restoration invoice is due 7 days from its
+  date (owner, 14 Dec 2026; `restoration_payment_terms.ts`, read by the invoice
+  preflight and `createInvoice`); a due date the caller names still wins and
+  every other job keeps 14.
 
 - **Its report, and one look for every PDF** (owner, 13 Nov 2026):
   `restoration_render_report` (dry run by default; live files the job's
