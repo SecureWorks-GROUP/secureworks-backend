@@ -367,6 +367,7 @@ import {
   setRestorationPlanAction,
   type RestorationCaller,
 } from './restoration_workflow_store.ts'
+import { defaultInvoiceDueDate, RESTORATION_PAYMENT_TERMS_TEXT } from './restoration_payment_terms.ts'
 import {
   advanceRestorationStageAfter,
   restorationBoardAction,
@@ -42761,7 +42762,7 @@ async function preflightInvoiceCreation(client: any, body: any): Promise<{
   const { data: job, error: jobErr } = await client
     .from('jobs')
     .select('id, job_number, type, status, client_name, client_email, client_phone, ' +
-            'site_address, site_suburb, xero_contact_id, pricing_json, payment_terms')
+            'site_address, site_suburb, xero_contact_id, pricing_json, payment_terms, metadata')
     .eq('id', jobId)
     .single()
   if (jobErr || !job) {
@@ -42872,14 +42873,18 @@ async function preflightInvoiceCreation(client: any, body: any): Promise<{
     paymentTermsText = pricing.payment_terms.trim()
     paymentTermsSource = 'pricing_json.payment_terms'
   } else {
-    paymentTermsText = PAYMENT_TERMS_DEFAULTS[division || 'general'] || PAYMENT_TERMS_DEFAULTS.general
+    // Restoration is 7 days (owner, 14 Dec 2026): restoration_payment_terms.ts.
+    paymentTermsText = isRestorationCard(job)
+      ? RESTORATION_PAYMENT_TERMS_TEXT
+      : PAYMENT_TERMS_DEFAULTS[division || 'general'] || PAYMENT_TERMS_DEFAULTS.general
     paymentTermsSource = 'division_default'
     warnings.push('payment_terms_using_division_default')
   }
 
-  // Due date. body.due_date wins; otherwise today + 14 days (existing default).
+  // Due date. body.due_date wins; otherwise today + 14 days, or + 7 days on a
+  // restoration job (restoration_payment_terms.ts).
   const dueDate = body.due_date || body.dueDate
-    || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)
+    || defaultInvoiceDueDate(isRestorationCard(job))
 
   // Xero Project manual-fill default for new invoices. The 2026-04-09 ADR
   // declared Xero Projects API unreliable; we surface a manual-fill queue.
@@ -44005,7 +44010,7 @@ async function createInvoice(
   const xeroTermsText = traceCtx?.payment_terms_text || ''
   const xeroDueDate = traceCtx?.due_date
     || due_date || dueDate
-    || new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10)
+    || defaultInvoiceDueDate(invoiceJobIsRestoration)
 
   const invoice = {
     Invoices: [{
