@@ -367,7 +367,7 @@ import {
   setRestorationPlanAction,
   type RestorationCaller,
 } from './restoration_workflow_store.ts'
-import { defaultInvoiceDueDate, RESTORATION_PAYMENT_TERMS_TEXT } from './restoration_payment_terms.ts'
+import { defaultInvoiceDueDate, INVOICE_PAYMENT_TERMS_TEXT } from './invoice_payment_terms.ts'
 import {
   advanceRestorationStageAfter,
   restorationBoardAction,
@@ -42744,7 +42744,7 @@ async function preflightInvoiceCreation(client: any, body: any): Promise<{
     quote_revision_id: string | null,
     scope_revision_id: string | null,
     payment_terms_text: string,
-    payment_terms_source: 'body_override' | 'jobs.payment_terms' | 'pricing_json.payment_terms' | 'division_default',
+    payment_terms_source: 'body_override' | 'company_default',
     due_date: string,
     xero_project_manual_status: string,
   } | null,
@@ -42851,44 +42851,19 @@ async function preflightInvoiceCreation(client: any, body: any): Promise<{
   } catch { /* table may not exist in some envs */ }
   if (!scopeRevisionId) warnings.push('scope_revision_id_missing')
 
-  // Payment-terms text. Source priority: body override > job-level > pricing-level > division default.
-  const pricing = (typeof job.pricing_json === 'string'
-    ? JSON.parse(job.pricing_json || '{}')
-    : (job.pricing_json || {})) as Record<string, any>
-  const PAYMENT_TERMS_DEFAULTS: Record<string, string> = {
-    patio:      'Net 14 days from invoice date. Bank transfer.',
-    fencing:    'Net 14 days from invoice date. Bank transfer.',
-    decking:    'Net 14 days from invoice date. Bank transfer.',
-    roofing:    'Net 14 days from invoice date. Bank transfer.',
-    insurance:  'Payable on completion of works per insurance scope. Bank transfer.',
-    renovation: 'Net 14 days from invoice date. Bank transfer.',
-    combo:      'Net 14 days from invoice date. Bank transfer.',
-    general:    'Net 14 days from invoice date. Bank transfer.',
-  }
-  let paymentTermsText = ''
-  let paymentTermsSource: 'body_override' | 'jobs.payment_terms' | 'pricing_json.payment_terms' | 'division_default' = 'division_default'
+  // Payment-terms text. Every invoice is due the day it is made (owner,
+  // 18 Dec 2026, invoice_payment_terms.ts), so the only other source is an
+  // explicit override. The job-level and pricing-level terms (Net 7, Net 14,
+  // 50/50) are no longer printed: they would contradict the due date.
+  let paymentTermsText = INVOICE_PAYMENT_TERMS_TEXT
+  let paymentTermsSource: 'body_override' | 'company_default' = 'company_default'
   if (typeof body.terms_override === 'string' && body.terms_override.trim()) {
     paymentTermsText = body.terms_override.trim()
     paymentTermsSource = 'body_override'
-  } else if (typeof job.payment_terms === 'string' && job.payment_terms.trim()) {
-    paymentTermsText = job.payment_terms.trim()
-    paymentTermsSource = 'jobs.payment_terms'
-  } else if (typeof pricing.payment_terms === 'string' && pricing.payment_terms.trim()) {
-    paymentTermsText = pricing.payment_terms.trim()
-    paymentTermsSource = 'pricing_json.payment_terms'
-  } else {
-    // Restoration is 7 days (owner, 14 Dec 2026): restoration_payment_terms.ts.
-    paymentTermsText = isRestorationCard(job)
-      ? RESTORATION_PAYMENT_TERMS_TEXT
-      : PAYMENT_TERMS_DEFAULTS[division || 'general'] || PAYMENT_TERMS_DEFAULTS.general
-    paymentTermsSource = 'division_default'
-    warnings.push('payment_terms_using_division_default')
   }
 
-  // Due date. body.due_date wins; otherwise today + 14 days, or + 7 days on a
-  // restoration job (restoration_payment_terms.ts).
-  const dueDate = body.due_date || body.dueDate
-    || defaultInvoiceDueDate(isRestorationCard(job))
+  // Due date. body.due_date wins; otherwise the day the invoice is made.
+  const dueDate = body.due_date || body.dueDate || defaultInvoiceDueDate()
 
   // Xero Project manual-fill default for new invoices. The 2026-04-09 ADR
   // declared Xero Projects API unreliable; we surface a manual-fill queue.
@@ -44007,14 +43982,14 @@ async function createInvoice(
   // Use requested status — DRAFT (for bookkeeper review) or AUTHORISED (approve & send)
   const invoiceStatus = (sesContext || internal.captainLock) ? 'DRAFT' : (xero_status || 'DRAFT')
 
-  // Loop 1B-a-apply: Terms text comes from the preflight context (which
-  // already resolved override > jobs.payment_terms > pricing_json.payment_terms
-  // > division-default). DueDate prefers preflight context too so the body
-  // override flows through one resolution path.
+  // Loop 1B-a-apply: Terms text comes from the preflight context (an explicit
+  // override, else the company line). DueDate prefers preflight context too so
+  // the body override flows through one resolution path; with no preflight the
+  // invoice is still due the day it is made (invoice_payment_terms.ts).
   const xeroTermsText = traceCtx?.payment_terms_text || ''
   const xeroDueDate = traceCtx?.due_date
     || due_date || dueDate
-    || defaultInvoiceDueDate(invoiceJobIsRestoration)
+    || defaultInvoiceDueDate()
 
   const invoice = {
     Invoices: [{

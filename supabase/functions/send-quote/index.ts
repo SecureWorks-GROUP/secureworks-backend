@@ -4323,7 +4323,8 @@ serve(async (req: Request) => {
 
       const firstName = (client_name || 'there').split(' ')[0]
       const typeName = job_type === 'fencing' ? 'fencing' : job_type === 'decking' ? 'decking' : 'patio'
-      const dueDate = due_date || new Date(Date.now() + 14 * 86400000).toLocaleDateString('en-AU')
+      // No due date given: an invoice is due the day it is made (owner, 18 Dec 2026).
+      const dueDate = due_date || new Date().toLocaleDateString('en-AU', { timeZone: 'Australia/Sydney' })
       const depositFormatted = deposit_amount > 0
         ? '$' + Number(deposit_amount).toLocaleString('en-AU', { minimumFractionDigits: 2, maximumFractionDigits: 2 })
         : ''
