@@ -155,6 +155,7 @@ import {
 } from './invoice_email_send_claim.ts'
 import { authorizeSendInvoiceAccess } from './send_invoice_access.ts'
 import { sendRunsJobTypeRefusal, sendRunsRequestRefusal } from './send_runs_request.ts'
+import { runsDoNotAddUpRefusal } from './runs_add_up.ts'
 import { handleUploadPlans, resolveUploadPlansJob } from './upload_plans.ts'
 import {
   acceptedPricing,
@@ -3326,6 +3327,14 @@ serve(async (req: Request) => {
       {
         const gateErr = quotePricingGateError(pj)
         if (gateErr) return jsonResponse({ error: gateErr }, 400, corsHeaders)
+        // Each party is quoted only what is on the runs: they must add up to the job.
+        const addUp = runsDoNotAddUpRefusal(pj)
+        if (addUp) {
+          console.log('[send-quote] send-runs runs do not add up', JSON.stringify({
+            job_id: job.id, runs_total_inc: addUp.body.runs_total_inc, job_total_inc: addUp.body.job_total_inc,
+          }))
+          return jsonResponse(addUp.body, addUp.status, corsHeaders)
+        }
       }
 
       const contacts = job.job_contacts || []
