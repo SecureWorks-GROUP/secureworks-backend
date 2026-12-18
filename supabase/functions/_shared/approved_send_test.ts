@@ -7,6 +7,7 @@ import {
   assertThrows,
 } from "https://deno.land/std@0.224.0/assert/mod.ts";
 import {
+  APPROVED_SEND_MCP_RECORDER,
   APPROVED_SEND_RECORDER_ACTORS,
   ApprovedSendRefusal,
   assertApprovalRecorderAllowed,
@@ -87,6 +88,7 @@ Deno.test("mobiles normalise to one exact E.164 number", () => {
 
 Deno.test("only the recorder seat on a server secret may record an approval", () => {
   assert(APPROVED_SEND_RECORDER_ACTORS.has("seat:rayleigh"));
+  assertEquals(APPROVED_SEND_RECORDER_ACTORS.size, 2);
   assertApprovalRecorderAllowed(RECORDER);
   assertApprovalRecorderAllowed({ ...RECORDER, credentialClass: "service_role" });
 
@@ -117,6 +119,38 @@ Deno.test("only the recorder seat on a server secret may record an approval", ()
     () => assertApprovalRecorderAllowed({ ...RECORDER, actorSource: "header_untrusted" }),
     ApprovedSendRefusal,
   );
+});
+
+Deno.test("the SecureSuite MCP seat records like the firstmate seat, on a server secret only", async () => {
+  assertEquals(APPROVED_SEND_MCP_RECORDER, "seat:securesuite-mcp");
+  assert(APPROVED_SEND_RECORDER_ACTORS.has(APPROVED_SEND_MCP_RECORDER));
+  const mcp = { ...RECORDER, actor: APPROVED_SEND_MCP_RECORDER };
+  assertApprovalRecorderAllowed(mcp);
+  for (const credentialClass of ["shared_key", "routine", "agent_read", "user_jwt", "none"] as RecorderCredentialClass[]) {
+    assertThrows(() => assertApprovalRecorderAllowed({ ...mcp, credentialClass }), ApprovedSendRefusal);
+  }
+  assertThrows(
+    () => assertApprovalRecorderAllowed({ ...mcp, actorSource: "header_untrusted" }),
+    ApprovedSendRefusal,
+  );
+  // The default MCP actor is not the recording seat: only the approved-send
+  // tools present it.
+  assertThrows(
+    () => assertApprovalRecorderAllowed({ ...RECORDER, actor: "agent:jarvis-mcp" }),
+    ApprovedSendRefusal,
+  );
+  // Same rules as the firstmate seat: dry run first, then the echoed hash.
+  const deps = makeDeps();
+  const preview = await recordApproval(deps, mcp, smsApprovalBody());
+  assertEquals(preview.dry_run, true);
+  assertEquals(deps.store.rows.size, 0);
+  const live = await recordApproval(deps, mcp, {
+    ...smsApprovalBody(),
+    dry_run: false,
+    expected_payload_hash: preview.payload_hash,
+  });
+  assertEquals(live.dry_run, false);
+  assertEquals(deps.store.rows.get(live.approval_id as string)?.recorded_by_actor, APPROVED_SEND_MCP_RECORDER);
 });
 
 // ── record ────────────────────────────────────────────────────────────────

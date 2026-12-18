@@ -10,11 +10,31 @@ Code: `supabase/functions/_shared/approved_send.ts` (rules),
 `ops-api/approved_send_actions.ts`. Schema:
 `supabase/migrations/20260929100000_approved_send_approvals.sql`.
 
+## Who records
+
+Two recording seats (`APPROVED_SEND_RECORDER_ACTORS`):
+
+- `seat:rayleigh`, the main firstmate.
+- `seat:securesuite-mcp`, the SecureSuite MCP server (secureworks-jarvis,
+  owner 18 Dec 2026: "Why is there not a tool that lets you email whoever you
+  want with whatever document u want if I give approval to use it"). Its tools
+  `sw_create_email_attachment_links`, `sw_record_send_approval`,
+  `sw_send_approved_email` and `sw_send_approval_status` present this actor on
+  these three actions only, and only on an authenticated MCP request. A file
+  that is not stored anywhere yet (a statement PDF a session made) is uploaded
+  by signed link to the private `ai-uploads` bucket under `approved-send/` and
+  attached as a `storage_object`.
+
+The actor header is a claim by a server-key holder, so either seat is exactly
+as strong as the key that presents it. What the seat adds is the record: his
+words verbatim, the exact payload and its hash, single use, and the audit.
+
 ## 1. Record the approval (recording seat only)
 
 `POST ops-api?action=record_send_approval` with a server credential (the
-service-role key or `OPS_AGENT_SERVER_KEY`) **and** `x-sw-actor: seat:rayleigh`.
-Anything else is refused `approval_recorder_required` and audited.
+service-role key or `OPS_AGENT_SERVER_KEY`) **and** `x-sw-actor` naming a
+recording seat. Anything else is refused `approval_recorder_required` and
+audited.
 
 ```json
 {
