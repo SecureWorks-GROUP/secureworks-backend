@@ -43,13 +43,27 @@ export const APPROVED_SEND_SEAL_DOMAIN = "secureworks.approved-send.seal/v1";
 export const APPROVED_SEND_APPROVER = "marnin";
 
 /**
+ * The SecureSuite MCP server's recording identity (secureworks-jarvis
+ * approved-send tools). It presents this as `x-sw-actor` on these three
+ * actions only, with OPS_AGENT_SERVER_KEY, and only on an authenticated MCP
+ * request that carries the owner's words. Owner, 18 Dec 2026: "Why is there
+ * not a tool that lets you email whoever you want with whatever document u
+ * want if I give approval to use it". It records exactly what the seat below
+ * records, under the same rules: his words verbatim, the exact payload, the
+ * dry run and hash echo, single use. Like that seat it is a claim made by a
+ * server-key holder, so it is no stronger than the key: see docs/approved-send.md.
+ */
+export const APPROVED_SEND_MCP_RECORDER = "seat:securesuite-mcp";
+
+/**
  * The seat(s) that may RECORD an approval: the main firstmate's service
- * identity, presented as the `x-sw-actor` header on a server-secret call.
- * Deliberately a reviewed code constant, not an environment value, so
- * widening it needs a reviewed change.
+ * identity and the SecureSuite MCP server, presented as the `x-sw-actor`
+ * header on a server-secret call. Deliberately a reviewed code constant, not
+ * an environment value, so widening it needs a reviewed change.
  */
 export const APPROVED_SEND_RECORDER_ACTORS: ReadonlySet<string> = new Set([
   "seat:rayleigh",
+  APPROVED_SEND_MCP_RECORDER,
 ]);
 
 export const APPROVED_SEND_DEFAULT_EXPIRY_MINUTES = 24 * 60;

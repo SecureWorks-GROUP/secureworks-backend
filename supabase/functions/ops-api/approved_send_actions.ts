@@ -9,8 +9,10 @@
 //   GET  send_approval_status  ?approval_id=… the approval (no seal) and its
 //                              audit, for the recording seat and operators.
 //
-// None of these is on ROUTINE_ALLOWED_ACTIONS or the agent-read allow-list,
-// and none is exposed as an MCP tool.
+// None of these is on ROUTINE_ALLOWED_ACTIONS or the agent-read allow-list.
+// Since 18 Dec 2026 the SecureSuite MCP server (secureworks-jarvis
+// approved-send tools) reaches all three as the recording seat
+// `seat:securesuite-mcp` (APPROVED_SEND_MCP_RECORDER), on its server key.
 
 import {
   ApprovedSendRefusal,
