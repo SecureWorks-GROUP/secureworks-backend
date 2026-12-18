@@ -5,7 +5,7 @@
 
 import { assert, assertEquals } from 'https://deno.land/std@0.224.0/assert/mod.ts'
 import { canonicalize, jsonHash } from '../release_packet/canonicalize.ts'
-import { recordJobBudgetOnAcceptance } from './record_job_budget.ts'
+import { recordJobBudgetOnAcceptance, recordJobBudgetOnOfficeWin } from './record_job_budget.ts'
 import { EXPECTED, patioBase } from './budget_examples.ts'
 import { budgetAddedUp } from './budget_v1.ts'
 import native from './fixtures/native-budgets.json' with { type: 'json' }
@@ -235,4 +235,60 @@ Deno.test('a write that fails is a refusal event, a conflict is named', async ()
   const r = await recordJobBudgetOnAcceptance(f.client, J)
   assertEquals(r.outcome, 'refused')
   assertEquals((f.state.job_events[0].detail_json as Row).code, 'budget_conflict')
+})
+
+// ── Office win: the card moved past Quoted by the office, no customer acceptance ──
+
+async function officeWin(pricing: Row, opts: { draft?: boolean; tamper?: boolean } = {}) {
+  const f = await fixture(pricing, { tamper: opts.tamper })
+  f.state.jobs = [{ id: J, accepted_at: null }]
+  f.state.job_documents = [{ id: D, job_id: J, type: 'quote', accepted_at: null, superseded_at: null }]
+  f.state.scope_job_draft_sets = opts.draft === false ? [] : [{ job_id: J, scope_revision_id: REV, released_at: null }]
+  return f
+}
+
+Deno.test('office win: the draft set\'s sealed revision is stored, commission included', async () => {
+  const f = await officeWin({ total: 11000, budget: patioBase() })
+  const r = await recordJobBudgetOnOfficeWin(f.client, J, '2026-12-04T00:00:00.000Z')
+  assertEquals(r.outcome, 'recorded')
+  assertEquals(f.rpcCalls.length, 1)
+  assertEquals(f.rpcCalls[0].p_scope_revision_id, REV)
+  assertEquals((f.rpcCalls[0].p_summary as Row).commission_ex_gst, 278.8)
+  assertEquals(f.state.job_events.length, 0)
+})
+
+Deno.test('office win: a revision frozen after the move is not used', async () => {
+  const f = await officeWin({ budget: patioBase() })
+  const r = await recordJobBudgetOnOfficeWin(f.client, J, '2026-11-01T00:00:00.000Z')
+  assertEquals(r, { outcome: 'skipped', reason: 'revision_unavailable' })
+  assertEquals(f.rpcCalls.length, 0)
+})
+
+Deno.test('office win: no draft set, nothing stored', async () => {
+  const f = await officeWin({ budget: patioBase() }, { draft: false })
+  const r = await recordJobBudgetOnOfficeWin(f.client, J)
+  assertEquals(r, { outcome: 'skipped', reason: 'no_sealed_revision' })
+  assertEquals(f.rpcCalls.length + f.state.job_events.length, 0)
+})
+
+Deno.test('office win: a revision sealed before budgets stores nothing', async () => {
+  const f = await officeWin({ total: 1 })
+  const r = await recordJobBudgetOnOfficeWin(f.client, J)
+  assertEquals(r, { outcome: 'skipped', reason: 'no_budget' })
+  assertEquals(f.rpcCalls.length, 0)
+})
+
+Deno.test('office win: a tampered pricing record is refused like an acceptance', async () => {
+  const f = await officeWin({ budget: patioBase() }, { tamper: true })
+  const r = await recordJobBudgetOnOfficeWin(f.client, J)
+  assertEquals(r.outcome, 'refused')
+  assertEquals((f.state.job_events[0].detail_json as Row).code, 'pricing_hash_mismatch')
+})
+
+Deno.test('office win: a customer-accepted job uses the revision the acceptance names', async () => {
+  const f = await fixture({ budget: patioBase() })
+  f.state.scope_job_draft_sets = [{ job_id: J, scope_revision_id: 'other-revision', released_at: null }]
+  const r = await recordJobBudgetOnOfficeWin(f.client, J)
+  assertEquals(r.outcome, 'recorded')
+  assertEquals(f.rpcCalls[0].p_scope_revision_id, REV)
 })
