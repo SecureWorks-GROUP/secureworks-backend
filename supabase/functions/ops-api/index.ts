@@ -41591,9 +41591,13 @@ export async function updateJobStatus(client: any, body: any) {
   // stage-gate shadow observations catch invalid transitions downstream.
   if (!status || typeof status !== 'string' || status.length > 50) throw new Error('Invalid status')
 
-  // Shared fences must not bypass either party's deposit by a manual move or
-  // the scheduled-day sweep, which also calls this writer.
-  if (status === 'in_progress') await assertJobDepositsBeforeWork(client, jId)
+  // No deposit check on the card's move to in_progress (Shaun, 18 Dec 2026).
+  // A job booked for today moves whether or not its deposit is paid, by a hand
+  // drag or by the scheduled-day sweep (job_auto_start.ts), which also calls
+  // this writer. Some jobs are paid in cash and the system never records it,
+  // so the deposit read stranded real work in Scheduled. Crew starts in the
+  // trade app and supplier order sends still run assertJobDepositsBeforeWork.
+  // Contract: docs/job-deposit-gate-v1.md.
 
   // Capture old status + job data for business_events dual-write
   const { data: jobBefore } = await client.from('jobs')

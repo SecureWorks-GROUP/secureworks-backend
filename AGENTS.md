@@ -5216,7 +5216,11 @@ ends one: `docs/trade-recurring-deductions-2026-10-13.md`.
 check that every paying party has accepted and paid its deposit: purpose
 `start` before installation work starts, `materials` at every supplier order
 SEND (`email_po`, `dispatch_order_send`, the Dispatch v2 order email,
-`send-po-email`), never at a draft or a Xero push. The one way past it is a
+`send-po-email`), never at a draft or a Xero push. The job card's own move to
+`in_progress` (`updateJobStatus`, a hand drag or the 6am scheduled-day sweep)
+is NOT a start door: Shaun, 18 Dec 2026, a booked job moves on its day whether
+or not the deposit is paid, because cash jobs are never recorded. Do not put
+the gate back on that move. The one way past the gate is a
 recorded override in `job_deposit_gate_overrides` (`20261111110000`), granted
 or revoked only by a signed-in owner or office person with a reason, never the
 ops key; an unreadable override never opens the gate. Add a new start or order
