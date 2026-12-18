@@ -147,10 +147,11 @@ option in Xero when it is missing. xero-sync's builder-reference matcher reads
 it as make-safe-side work. Older restoration cards numbered SWMS- still book to
 `SW - MAKESAFE` by their number.
 
-A restoration invoice is due 7 days from its date (owner, 14 Dec 2026). The
-invoice preflight and `createInvoice` take the default from
-`restoration_payment_terms.ts`; a due date the caller names still wins, and
-every other job keeps 14 days. Invoices raised before this still print 14.
+Every invoice, restoration included, is due the day it is made (owner,
+18 Dec 2026; this replaced restoration's 7 days from 14 Dec). The invoice
+preflight and `createInvoice` take the default from `invoice_payment_terms.ts`;
+a due date the caller names still wins. Invoices raised before this keep the
+due date they were issued with (14 days, or 7 for restoration from 14 Dec).
 
 ## Who restoration mail goes to
 
