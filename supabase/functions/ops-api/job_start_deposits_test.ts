@@ -338,11 +338,29 @@ Deno.test("scope visits and ghost watchers are outside installation work", () =>
   }
 });
 
+// Shaun, 18 Dec 2026: the card's move to in_progress (a hand drag or the 6am
+// scheduled-day sweep) no longer reads deposits. Cash jobs are never recorded,
+// so the gate stranded real work in Scheduled. Crew starts below still refuse.
+Deno.test("job status move to in_progress does not read or refuse on deposits", async () => {
+  const f = fixture({ xero_invoices: [deposit("owner")] });
+  try {
+    await updateJobStatus(f.client, { job_id: "job", status: "in_progress" });
+  } catch (err) {
+    // The fixture does not model every later write; only the gate matters here.
+    assertEquals(err instanceof JobStartDepositError, false);
+  }
+  assertEquals(f.reads.includes("xero_invoices"), false);
+  assertEquals(f.reads.includes("job_deposit_gate_overrides"), false);
+  assertEquals(f.rpcs.some((r: any) => r.name === "job_not_yet_accepted"), false);
+  assertEquals(
+    f.writes.some((w: any) =>
+      w.table === "jobs" && w.value?.status === "in_progress"
+    ),
+    true,
+  );
+});
+
 const starts: Array<[string, (client: any) => Promise<unknown>]> = [
-  [
-    "manual or automatic job status",
-    (c) => updateJobStatus(c, { job_id: "job", status: "in_progress" }),
-  ],
   [
     "office assignment status",
     (c) => updateAssignment(c, { id: "assignment", status: "in_progress" }),

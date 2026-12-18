@@ -5,6 +5,13 @@ paying party (the client and each neighbour on a shared fence) has accepted
 and paid its deposit. The override is the owner and the office, with a reason
 recorded.
 
+Shaun, 18 Dec 2026: the job card's move from Scheduled to `in_progress` is no
+longer gated. A job booked for today moves whether or not its deposit is paid,
+by a hand drag or by the 6am scheduled-day sweep (`ops-api/job_auto_start.ts`).
+Some jobs are paid in cash and the system never records it, so the deposit read
+stranded real work in Scheduled. Crew starts and supplier order sends below are
+unchanged.
+
 ## One rule
 
 `ops-api/job_start_deposits.ts` is the only judge. `judgeDepositGate(job)`:
@@ -32,8 +39,10 @@ ordered ...".
 Crew start (purpose `start`), installation work only (`isInstallationAssignment`;
 scope visits, meetings, delivery and ghost watchers are not gated): a trade
 clocking on, starting travel, arriving or resuming; an assignment or a trade's
-own job phase moving to started; an office edit that starts an assignment; the
-job moving to `in_progress`.
+own job phase moving to started; an office edit that starts an assignment.
+
+Not the job's own status: `updateJobStatus` to `in_progress` (a hand drag or
+the scheduled-day sweep) reads no deposits (Shaun, 18 Dec 2026, above).
 
 Supplier orders (purpose `materials`), at the send only, never at a draft:
 
