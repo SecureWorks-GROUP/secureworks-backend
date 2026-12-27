@@ -1134,8 +1134,8 @@ import {
 import {
   repairAutoIntakeMintStamp as _repairAutoIntakeMintStamp,
   repairIntakeAutoEnabled as _repairIntakeAutoEnabled,
-  withoutBuilderOrderValue as _withoutBuilderOrderValue,
 } from './repair_intake_auto.ts'
+import { builderOrderIsOfficeOnly, tradeJobMetadata } from './trade_builder_money.ts'
 import {
   notifyDeterministicPhysicalJob as _notifyDeterministicPhysicalJob,
   type HugoNotificationConfig as _HugoNotificationConfig,
@@ -25709,7 +25709,8 @@ async function createMakesafeJob(
               },
             }
             : {}),
-          visible_to_trades: true,
+          // The builder's order carries what we charge: office only on restoration.
+          visible_to_trades: !isRestorationCard({ type: 'makesafe', metadata }),
         })
       }
     } catch (e: any) {
@@ -49436,7 +49437,7 @@ function projectTradeAllocatedMyJobsCard(assignment: any): void {
       assignment.jobs.notes = sanitizeTradeAllocatedJobNotes(assignment.jobs.notes)
     }
     if ('metadata' in assignment.jobs) {
-      assignment.jobs.metadata = _withoutBuilderOrderValue(assignment.jobs.metadata)
+      assignment.jobs.metadata = tradeJobMetadata(assignment.jobs.metadata, sanitizeTradeAllocatedJobNotes)
     }
   }
 }
@@ -51571,7 +51572,9 @@ async function confirmDocumentUpload(client: any, body: any) {
   // contract surfaces them on the Ops Dash MakeSafe card); invoice is client/admin
   // only so it defaults trades-hidden.
   const defaultVisible = ['site_photo', 'council_plans', 'engineering', 'work_order', 'supplier_work_order', 'supplier_quote', 'approval', 'makesafe_report', 'swms'].includes(type)
-  const isVisible = visible_to_trades != null ? visible_to_trades : defaultVisible
+  // A builder's order on a restoration job carries what we charge: office only.
+  const isVisible = (visible_to_trades != null ? visible_to_trades : defaultVisible) &&
+    !(await builderOrderIsOfficeOnly(client, { jobId: jId, type, fileName: String(fileName || path || '') }))
 
   const allowedTypes = ['work_order', 'supplier_work_order', 'quote', 'approval', 'site_photo', 'general', 'supplier_quote', 'council_plans', 'engineering', 'client_reference', 'asbestos', 'makesafe_report', 'invoice', 'swms', 'other']
   const docType = allowedTypes.includes(type) ? type : 'general'
@@ -52007,9 +52010,12 @@ async function attachMakesafeDocument(
 
   // Visibility: report + swms are operational docs trades/ops view on site;
   // invoice is client/admin only; work_order stays trade-visible. Caller may
-  // override with visible_to_trades.
+  // override with visible_to_trades, except for a builder's order on a
+  // restoration job: it carries what we charge, so it is office only.
   const defaultVisible = ['work_order', 'makesafe_report', 'roof_report', 'swms'].includes(type)
-  const isVisible = body.visible_to_trades != null ? body.visible_to_trades : defaultVisible
+  const requestedVisible = body.visible_to_trades != null ? body.visible_to_trades : defaultVisible
+  const isVisible = requestedVisible &&
+    !(await builderOrderIsOfficeOnly(client, { jobId: jId, type, fileName }))
   const isPdf = /\.pdf$/i.test(fileName)
 
   const updateExistingAttachDocument = async (existingRow: any) => {

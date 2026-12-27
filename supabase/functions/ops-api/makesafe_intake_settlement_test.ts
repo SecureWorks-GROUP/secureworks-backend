@@ -39,6 +39,13 @@ function client(existing: any[] = [], insertError: any = null) {
     limit() {
       return Promise.resolve({ data: existing, error: null });
     },
+    // The job read behind the builder-order visibility rule: not restoration.
+    maybeSingle() {
+      return Promise.resolve({
+        data: { id: "job-2", type: "makesafe", metadata: {} },
+        error: null,
+      });
+    },
     then(resolve: (value: any) => unknown) {
       return resolve({ data: existing, error: null });
     },

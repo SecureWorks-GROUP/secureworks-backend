@@ -94,6 +94,14 @@ is): no customer-quote reader, close-out reader or SES pack pointer counts it.
 `sent_at` on the row stays null. `toggle_document_visibility` refuses to switch
 a restoration quote on for trades.
 
+The builder's own order carries the same figure, so (owner, 27 Dec 2026) its
+PDF is filed `visible_to_trades = false` on a restoration job by every door
+that files one, even when the caller asks for true (`builderOrderIsOfficeOnly`,
+`trade_builder_money.ts`), and `my_jobs` sends an allocated trade no
+`restoration*` metadata and no dollar figure in the rest (`tradeJobMetadata`).
+The trade reads the builder's instructions as `work_order_briefs`, which carry
+no money and do not depend on the flag.
+
 ## The hand-off to an invoice
 
 Nothing in this module prices an invoice. Once a quote is approved **and** the
