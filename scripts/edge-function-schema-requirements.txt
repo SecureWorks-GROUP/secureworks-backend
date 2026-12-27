@@ -1461,3 +1461,4 @@ ops-api|supabase/migrations/20261211140000_restoration_visit_notify.sql|table|re
 ops-api|supabase/migrations/20261211140000_restoration_visit_notify.sql|table|restoration_visit_reminders
 ops-api|supabase/migrations/20261211140000_restoration_visit_notify.sql|constraint|restoration_visit_notices_once
 ops-api|supabase/migrations/20261211140000_restoration_visit_notify.sql|constraint|restoration_visit_reminders_once
+sheds-enquiry|supabase/migrations/20261228090000_shed_enquiries.sql|table|shed_enquiries

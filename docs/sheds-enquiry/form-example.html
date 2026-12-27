@@ -1,0 +1,116 @@
+<!doctype html>
+<!-- Reference form for the Sheds site. Copy the form and the script into the real
+     site and restyle freely: the names, the hidden box and the script's behaviour
+     are the contract. It sends nothing until ENDPOINT's switch is turned on. -->
+<html lang="en-AU">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sheds enquiry form (reference)</title>
+<style>
+  body { font: 16px/1.5 system-ui, sans-serif; color: #3a4f5c; max-width: 30rem; margin: 2rem auto; padding: 0 1rem; }
+  label { display: block; margin-top: 1rem; font-weight: 600; color: #293C46; }
+  input { width: 100%; box-sizing: border-box; font: inherit; padding: .7rem; border: 1px solid #4C6A7C; border-radius: 6px; }
+  [aria-invalid="true"] { border-color: #b3261e; }
+  .error { color: #b3261e; font-size: .9rem; }
+  button { margin-top: 1.5rem; width: 100%; padding: .9rem; font: inherit; font-weight: 700; color: #fff; background: #293C46; border: 0; border-radius: 6px; }
+  button:disabled { opacity: .6; }
+  .leave-blank { position: absolute; left: -9999px; }
+</style>
+
+<form id="shed-enquiry" novalidate>
+  <label for="name">Name</label>
+  <input id="name" name="name" autocomplete="name" maxlength="120" required>
+  <p class="error" id="name-error"></p>
+  <label for="phone">Phone</label>
+  <input id="phone" name="phone" type="tel" autocomplete="tel" required>
+  <p class="error" id="phone-error"></p>
+  <label for="email">Email (optional)</label>
+  <input id="email" name="email" type="email" autocomplete="email" maxlength="254">
+  <p class="error" id="email-error"></p>
+  <label for="street_address">Street address</label>
+  <input id="street_address" name="street_address" autocomplete="address-line1" maxlength="200" required>
+  <p class="error" id="street_address-error"></p>
+  <label for="suburb">Suburb</label>
+  <input id="suburb" name="suburb" autocomplete="address-level2" maxlength="80" required>
+  <p class="error" id="suburb-error"></p>
+  <div class="leave-blank" aria-hidden="true">
+    <input name="leave_blank" tabindex="-1" autocomplete="off">
+  </div>
+  <button type="submit">Get a quote</button>
+  <p id="form-message" role="status"></p>
+</form>
+
+<script>
+  const ENDPOINT = "https://kevgrhcjxspbxgovpmfl.supabase.co/functions/v1/sheds-enquiry";
+
+  // Ad details arrive on the first page only, so keep them for the visit.
+  // Run this part on EVERY page of the site, not just the one with the form.
+  const AD_KEYS = ["gclid", "gbraid", "wbraid", "utm_source", "utm_medium", "utm_campaign", "utm_term", "utm_content"];
+  const params = new URLSearchParams(location.search);
+  const arrived = Object.fromEntries(AD_KEYS.filter((k) => params.get(k)).map((k) => [k, params.get(k)]));
+  let attribution = {};
+  try { attribution = JSON.parse(sessionStorage.getItem("sheds_attribution")) || {}; } catch {}
+  if (Object.keys(arrived).length || !attribution.landing_page) {
+    attribution = { ...arrived, landing_page: location.href, referrer: document.referrer };
+    try { sessionStorage.setItem("sheds_attribution", JSON.stringify(attribution)); } catch {}
+  }
+
+  // The 3D builder sets this whenever a choice changes: label -> value, in the
+  // words Henry should read. Leave it empty if the customer skipped the builder.
+  //   window.shedDesign = { "Roof style": "Gable", "Width": "6 m", "Wall colour": "Monument" };
+  window.shedDesign = window.shedDesign || {};
+
+  const form = document.getElementById("shed-enquiry");
+  const button = form.querySelector("button");
+  const message = document.getElementById("form-message");
+  // One id per enquiry, reused if the customer has to press send again, so a
+  // resend can never create a second enquiry.
+  let submissionId = crypto.randomUUID();
+
+  form.addEventListener("submit", async (event) => {
+    event.preventDefault();
+    if (button.disabled) return;
+    button.disabled = true;
+    message.textContent = "Sending…";
+    showErrors({});
+    let result;
+    try {
+      const response = await fetch(ENDPOINT, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...Object.fromEntries(new FormData(form)),
+          submission_id: submissionId,
+          design: window.shedDesign,
+          attribution: { ...attribution, page_url: location.href },
+        }),
+      });
+      result = await response.json();
+    } catch {
+      result = { ok: false, message: "That didn't go through. Please try again, or call us." };
+    }
+    button.disabled = false;
+    if (!result.ok) {
+      message.textContent = result.message;
+      showErrors(result.errors || {});
+      return;
+    }
+    // Saved for certain. The Google Ads conversion belongs here and nowhere else;
+    // skip it when result.duplicate is true.
+    form.reset();
+    submissionId = crypto.randomUUID();
+    message.textContent = "Thanks, we've got your enquiry. Henry will call you.";
+  });
+
+  function showErrors(errors) {
+    for (const input of form.querySelectorAll("input[id]")) {
+      const text = errors[input.name] || "";
+      input.toggleAttribute("aria-invalid", false);
+      if (text) input.setAttribute("aria-invalid", "true");
+      input.setAttribute("aria-describedby", input.id + "-error");
+      document.getElementById(input.id + "-error").textContent = text;
+    }
+    form.querySelector('[aria-invalid="true"]')?.focus();
+  }
+</script>
+</html>

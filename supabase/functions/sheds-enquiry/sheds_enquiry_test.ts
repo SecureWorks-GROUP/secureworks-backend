@@ -1,0 +1,283 @@
+// Sheds enquiry endpoint, end to end with a fake database and a fake MaxLead.
+//   deno test --allow-read supabase/functions/sheds-enquiry/sheds_enquiry_test.ts
+import assert from "node:assert/strict";
+import { type Deps, handleShedsEnquiry, LAUNCH_ORIGIN } from "./handler.ts";
+import { australianPhone, readEnquiry } from "./enquiry.ts";
+import { SHEDS_NEW_LEAD_STAGE_ID, SHEDS_PIPELINE_ID } from "./maxlead.ts";
+
+const FORM = {
+  submission_id: "3f0c1a52-7f0e-4c57-9f3e-0d1d5d3b8a11",
+  name: "Test Person",
+  phone: "0400 000 001",
+  email: "Test@Example.com",
+  street_address: "1 Test Street",
+  suburb: "Joondalup",
+  design: { "Roof style": "Gable", Width: 6, Doors: ["Roller", "Side"], Lined: true },
+  attribution: { gclid: "g1", gbraid: "g2", utm_source: "google", made_up: "x" },
+};
+
+type Call = { method: string; path: string; body: Record<string, unknown> | null };
+type Reply = { status?: number; body?: unknown } | "down";
+
+/** Answers in the order of the happy path unless a test overrides one step. */
+function setup(over: Record<string, Reply> = {}, opts: {
+  submit?: unknown;
+  submitError?: boolean;
+  row?: Record<string, unknown>;
+  fields?: [string, string][];
+  service?: boolean;
+} = {}) {
+  const calls: Call[] = [];
+  const rpcs: { name: string; args: Record<string, unknown> }[] = [];
+  const work: Promise<unknown>[] = [];
+  let submitted: Record<string, unknown> | null = null;
+  let claimed = false;
+  const replies: Record<string, Reply> = {
+    "GET /contacts/search/duplicate": { body: { contact: null } },
+    "POST /contacts/": { body: { contact: { id: "contact1" } } },
+    "GET /opportunities/search": { body: { opportunities: [] } },
+    "POST /opportunities/": { body: { opportunity: { id: "opp1" } } },
+    "POST /contacts/contact1/notes": { body: { note: { id: "n1" } } },
+    "POST /contacts/existing/notes": { body: { note: { id: "n1" } } },
+    ...over,
+  };
+  const deps: Deps = {
+    env: (n) => ({ GHL_API_TOKEN: "token", GHL_LOCATION_ID: "loc", SUPABASE_SERVICE_ROLE_KEY: "k" })[n],
+    rpc: (name, args) => {
+      rpcs.push({ name, args });
+      if (name === "submit_shed_enquiry") {
+        if (opts.submitError) return Promise.resolve({ data: null, error: { message: "x" } });
+        submitted = args.p_enquiry as Record<string, unknown>;
+        return Promise.resolve({ data: opts.submit ?? { status: "saved", id: "row1" }, error: null });
+      }
+      if (name === "claim_shed_enquiry_delivery") {
+        if (claimed) return Promise.resolve({ data: [], error: null });
+        claimed = true;
+        return Promise.resolve({
+          data: [{ ...(submitted ?? readForm()), id: "row1", delivery_attempts: 1,
+            ghl_contact_id: null, ghl_opportunity_id: null, ...opts.row }],
+          error: null,
+        });
+      }
+      return Promise.resolve({ data: true, error: null });
+    },
+    fetch: ((url: string, init: RequestInit) => {
+      const u = new URL(url);
+      calls.push({ method: init.method!, path: u.pathname + u.search, body: init.body ? JSON.parse(String(init.body)) : null });
+      const reply = replies[`${init.method} ${u.pathname}`];
+      if (!reply) throw new Error(`unexpected call ${init.method} ${u.pathname}`);
+      if (reply === "down") return Promise.reject(new Error("offline"));
+      return Promise.resolve(new Response(JSON.stringify(reply.body ?? {}), { status: reply.status ?? 200 }));
+    }) as typeof fetch,
+    fields: new Map(opts.fields ?? []),
+    isServiceCaller: () => Promise.resolve(opts.service ?? false),
+    later: (p) => void work.push(p),
+  };
+  return {
+    deps, calls, rpcs,
+    settle: () => Promise.all(work),
+    finish: () => rpcs.find((r) => r.name === "finish_shed_enquiry_delivery")?.args,
+    made: (path: string) => calls.filter((c) => c.method === "POST" && c.path === path),
+  };
+}
+function readForm() {
+  const r = readEnquiry(FORM);
+  assert(r.ok);
+  return r.enquiry;
+}
+const post = (body: unknown, origin = LAUNCH_ORIGIN, query = "") =>
+  new Request(`https://x.test/sheds-enquiry${query}`, {
+    method: "POST",
+    headers: { origin, "x-forwarded-for": "203.0.113.9" },
+    body: typeof body === "string" ? body : JSON.stringify(body),
+  });
+
+Deno.test("a good enquiry is saved, answered, then put in the Sheds pipeline", async () => {
+  const s = setup({}, { fields: [["address", "f_addr"], ["roof style", "f_roof"]] });
+  const res = await handleShedsEnquiry(post(FORM), s.deps);
+  assert.equal(res.status, 200);
+  assert.deepEqual(await res.json(), { ok: true, duplicate: false });
+  assert.equal(res.headers.get("access-control-allow-origin"), LAUNCH_ORIGIN);
+  await s.settle();
+
+  assert.equal(s.rpcs[0].name, "submit_shed_enquiry");
+  const saved = s.rpcs[0].args.p_enquiry as Record<string, unknown>;
+  assert.equal(saved.phone, "+61400000001");
+  assert.equal(saved.email, "test@example.com");
+  assert.deepEqual(saved.design, { "Roof style": "Gable", Width: "6", Doors: "Roller, Side", Lined: "Yes" });
+  assert.deepEqual(saved.attribution, { gclid: "g1", gbraid: "g2", utm_source: "google" });
+  assert.match(String(s.rpcs[0].args.p_ip_key), /^[0-9a-f]{32}$/);
+
+  const [opp] = s.made("/opportunities/");
+  assert.equal(opp.body!.pipelineId, SHEDS_PIPELINE_ID);
+  assert.equal(opp.body!.pipelineStageId, SHEDS_NEW_LEAD_STAGE_ID);
+  assert.deepEqual(opp.body!.customFields, [
+    { id: "f_addr", field_value: "1 Test Street" },
+    { id: "f_roof", field_value: "Gable" },
+  ]);
+  const note = String(s.made("/contacts/contact1/notes")[0].body!.body);
+  assert.match(note, /Suburb: Joondalup/);
+  assert.match(note, /Doors: Roller, Side/);
+  assert.doesNotMatch(note, /Roof style/);
+  assert.deepEqual(s.finish(), {
+    p_id: "row1", p_attempt: 1, p_contact_id: "contact1", p_opportunity_id: "opp1", p_error: null,
+  });
+});
+
+Deno.test("only the enquiry functions are ever called: no job is touched", async () => {
+  const s = setup();
+  await handleShedsEnquiry(post(FORM), s.deps);
+  await s.settle();
+  assert.deepEqual(s.rpcs.map((r) => r.name), [
+    "submit_shed_enquiry", "claim_shed_enquiry_delivery", "finish_shed_enquiry_delivery",
+  ]);
+});
+
+Deno.test("missing or wrong details come back per field and nothing is saved", async () => {
+  const s = setup();
+  const res = await handleShedsEnquiry(
+    post({ ...FORM, name: " ", phone: "12345", email: "nope", street_address: "", suburb: "" }), s.deps);
+  assert.equal(res.status, 422);
+  assert.deepEqual(Object.keys((await res.json()).errors).sort(), ["email", "name", "phone", "street_address", "suburb"]);
+  assert.equal(s.rpcs.length, 0);
+});
+
+Deno.test("email and the 3D design are optional; a broken design never blocks", () => {
+  for (const design of [undefined, null, "text", ["a"], { nested: { a: 1 } }]) {
+    const r = readEnquiry({ ...FORM, email: "", design });
+    assert(r.ok);
+    assert.equal(r.enquiry.email, null);
+    assert.deepEqual(r.enquiry.design, {});
+  }
+});
+
+Deno.test("Australian phone numbers, however they are typed", () => {
+  for (const ok of ["0400000001", "+61 400 000 001", "61400000001", "0011 61 400 000 001", "(04) 0000 0001"]) {
+    assert.equal(australianPhone(ok), "+61400000001", ok);
+  }
+  assert.equal(australianPhone("08 9000 0000"), "+61890000000");
+  for (const bad of ["", "123", "1300 000 000", "+1 212 555 0100", "04000000011", null]) {
+    assert.equal(australianPhone(bad), null, String(bad));
+  }
+});
+
+Deno.test("only the Sheds site and its own previews may post", async () => {
+  for (const good of [LAUNCH_ORIGIN, "https://secureworks-sheds.pages.dev", "https://abc123.secureworks-sheds.pages.dev"]) {
+    assert.equal((await handleShedsEnquiry(post(FORM, good), setup().deps)).status, 200, good);
+  }
+  for (const bad of ["", "https://evil.pages.dev", "https://evil-secureworks-sheds.pages.dev",
+    "https://sheds.secureworksgroup.app.evil.com", "http://sheds.secureworksgroup.app"]) {
+    const s = setup();
+    const res = await handleShedsEnquiry(post(FORM, bad), s.deps);
+    assert.equal(res.status, 403, bad);
+    assert.equal(res.headers.get("access-control-allow-origin"), null);
+    assert.equal(s.rpcs.length, 0);
+  }
+});
+
+Deno.test("hidden box, oversize and unreadable bodies are refused unsaved", async () => {
+  for (const [body, status] of [[{ ...FORM, leave_blank: "x" }, 422], ["{", 400], ["x".repeat(32_001), 413]] as const) {
+    const s = setup();
+    const res = await handleShedsEnquiry(post(body), s.deps);
+    assert.equal(res.status, status);
+    assert.equal((await res.json()).ok, false);
+    assert.equal(s.rpcs.length, 0);
+  }
+});
+
+Deno.test("the customer is never told yes unless it was saved", async () => {
+  for (const [opts, status] of [
+    [{ submitError: true }, 503], [{ submit: { status: "closed" } }, 503], [{ submit: { status: "rate_limited" } }, 429],
+  ] as const) {
+    const s = setup({}, opts);
+    const res = await handleShedsEnquiry(post(FORM), s.deps);
+    assert.equal(res.status, status);
+    assert.match((await res.json()).message, /call us/);
+    await s.settle();
+    assert.equal(s.calls.length, 0);
+  }
+});
+
+Deno.test("pressing send twice is one enquiry", async () => {
+  const s = setup({}, { submit: { status: "duplicate", id: "row1" } });
+  assert.deepEqual(await (await handleShedsEnquiry(post(FORM), s.deps)).json(), { ok: true, duplicate: true });
+  await s.settle();
+  assert.equal(s.calls.length, 0);
+});
+
+Deno.test("MaxLead down: the customer still gets a yes and it is kept for retry", async () => {
+  for (const [reply, code] of [["down", "maxlead_no_answer"], [{ status: 503 }, "maxlead_http_503"]] as [Reply, string][]) {
+    const s = setup({ "GET /contacts/search/duplicate": reply });
+    assert.equal((await handleShedsEnquiry(post(FORM), s.deps)).status, 200);
+    await s.settle();
+    assert.equal(s.finish()!.p_error, code);
+    assert.equal(s.made("/contacts/").length, 0, "no contact is made on an unanswered lookup");
+  }
+});
+
+Deno.test("an existing contact is reused and never edited", async () => {
+  const s = setup({ "GET /contacts/search/duplicate": { body: { contact: { id: "existing" } } } });
+  await handleShedsEnquiry(post(FORM), s.deps);
+  await s.settle();
+  assert.equal(s.made("/contacts/").length, 0);
+  assert.equal(s.calls.filter((c) => c.method === "PUT").length, 0);
+  assert.equal(s.made("/opportunities/")[0].body!.contactId, "existing");
+});
+
+Deno.test("MaxLead says the contact already exists: use the one it names", async () => {
+  const s = setup({ "POST /contacts/": { status: 400, body: { meta: { contactId: "existing" } } } });
+  await handleShedsEnquiry(post(FORM), s.deps);
+  await s.settle();
+  assert.equal(s.finish()!.p_contact_id, "existing");
+  assert.equal(s.finish()!.p_error, null);
+});
+
+Deno.test("an open Sheds opportunity is not duplicated; the note carries everything", async () => {
+  const s = setup({ "GET /opportunities/search": { body: { opportunities: [{ id: "open1" }] } } },
+    { fields: [["roof style", "f_roof"]] });
+  await handleShedsEnquiry(post(FORM), s.deps);
+  await s.settle();
+  assert.equal(s.made("/opportunities/").length, 0);
+  assert.match(String(s.made("/contacts/contact1/notes")[0].body!.body), /Roof style: Gable/);
+  assert.equal(s.finish()!.p_opportunity_id, "open1");
+});
+
+Deno.test("a retry after the note failed only writes the note, in full", async () => {
+  const s = setup({}, {
+    service: true, fields: [["roof style", "f_roof"]],
+    row: { ghl_contact_id: "contact1", ghl_opportunity_id: "opp1", delivery_attempts: 2 },
+  });
+  const res = await handleShedsEnquiry(post({}, "", "?action=retry"), s.deps);
+  assert.deepEqual(await res.json(), { ok: true, handled: 1 });
+  assert.deepEqual(s.calls.map((c) => c.path), ["/contacts/contact1/notes"]);
+  assert.match(String(s.calls[0].body!.body), /Roof style: Gable/);
+  assert.equal(s.finish()!.p_attempt, 2);
+});
+
+Deno.test("retry needs the service key, whatever site it claims to be", async () => {
+  const s = setup();
+  assert.equal((await handleShedsEnquiry(post({}, LAUNCH_ORIGIN, "?action=retry"), s.deps)).status, 401);
+  assert.equal(s.rpcs.length, 0);
+});
+
+Deno.test("logs never carry the customer's details", async () => {
+  const lines: string[] = [];
+  const real = console.error;
+  console.error = (...a: unknown[]) => void lines.push(a.map(String).join(" "));
+  try {
+    const s = setup({ "POST /contacts/": { status: 422, body: { message: "bad phone +61400000001 Test Person" } } });
+    await handleShedsEnquiry(post(FORM), s.deps);
+    await s.settle();
+    await handleShedsEnquiry(post(FORM), setup({}, { submitError: true }).deps);
+  } finally {
+    console.error = real;
+  }
+  assert.equal(lines.length, 2);
+  assert.doesNotMatch(lines.join("\n"), /Test|400000001|Joondalup|example/i);
+});
+
+Deno.test("the entry point is public by annotation and seeds nothing on", () => {
+  const read = (p: string) => Deno.readTextFileSync(new URL(p, import.meta.url));
+  assert.match(read("./index.ts").split("\n").slice(0, 30).join("\n"), /--no-verify-jwt/);
+  assert.doesNotMatch(read("../../migrations/20261228090000_shed_enquiries.sql"), /enabled\s*=\s*true|SELECT v\.flag_name, true/);
+});
