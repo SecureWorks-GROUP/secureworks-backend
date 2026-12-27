@@ -139,7 +139,7 @@ Deno.test("staff operator roles match the ops-api office set", () => {
   )
   assertEquals(
     [...REPORTING_API_STAFF_ACTIONS].sort(),
-    ["job_context", "job_intelligence"],
+    ["google_ads_report", "job_context", "job_intelligence"],
   )
   for (const role of ["admin", "owner", "ops_manager", "ADMIN", "Owner"]) {
     assertEquals(reportingApiStaffOperatorRole(role), true, role)
@@ -149,7 +149,7 @@ Deno.test("staff operator roles match the ops-api office set", () => {
   }
 })
 
-Deno.test("only job_context and job_intelligence need the staff role", () => {
+Deno.test("only job_context, job_intelligence and google_ads_report need the staff role", () => {
   assertEquals(reportingApiActionNeedsStaffRole("job_context"), true)
   assertEquals(reportingApiActionNeedsStaffRole("job_intelligence"), true)
   for (const action of OTHER_REPORTING_ACTIONS) {
@@ -201,8 +201,8 @@ Deno.test("server secret is service-role or agent key, never SW_API_KEY", () => 
   )
 })
 
-Deno.test("non-staff JWT is 403 on both Jarvis reads", async () => {
-  for (const action of ["job_context", "job_intelligence"] as const) {
+Deno.test("non-staff JWT is 403 on the gated reads", async () => {
+  for (const action of ["job_context", "job_intelligence", "google_ads_report"] as const) {
     for (const role of NON_STAFF_ROLES) {
       const decision = await decide({
         action,
@@ -219,8 +219,8 @@ Deno.test("non-staff JWT is 403 on both Jarvis reads", async () => {
   }
 })
 
-Deno.test("staff JWT is 200 on both Jarvis reads", async () => {
-  for (const action of ["job_context", "job_intelligence"] as const) {
+Deno.test("staff JWT is 200 on the gated reads", async () => {
+  for (const action of ["job_context", "job_intelligence", "google_ads_report"] as const) {
     for (const role of ["admin", "owner", "ops_manager"] as const) {
       const decision = await decide({
         action,
@@ -233,10 +233,10 @@ Deno.test("staff JWT is 200 on both Jarvis reads", async () => {
   }
 })
 
-Deno.test("service-role and agent server credentials are 200 on both Jarvis reads", async () => {
+Deno.test("service-role and agent server credentials are 200 on the gated reads", async () => {
   const getUserCalls: string[] = []
   const sb = makeAuthSb({ getUserCalls })
-  for (const action of ["job_context", "job_intelligence"] as const) {
+  for (const action of ["job_context", "job_intelligence", "google_ads_report"] as const) {
     for (const cred of [
       { xApiKey: ENV.serviceKey, bearerToken: null },
       { xApiKey: null, bearerToken: ENV.serviceKey },
@@ -251,8 +251,8 @@ Deno.test("service-role and agent server credentials are 200 on both Jarvis read
   assertEquals(getUserCalls, [])
 })
 
-Deno.test("shared SW_API_KEY is not enough for the Jarvis reads", async () => {
-  for (const action of ["job_context", "job_intelligence"] as const) {
+Deno.test("shared SW_API_KEY is not enough for the gated reads", async () => {
+  for (const action of ["job_context", "job_intelligence", "google_ads_report"] as const) {
     const viaHeader = await decide({ action, xApiKey: ENV.sharedKey })
     assertEquals(gateStatus(viaHeader), 401, action)
     const viaBearer = await decide({ action, bearerToken: ENV.sharedKey })

@@ -15,6 +15,7 @@
 import { serve } from 'https://deno.land/std@0.168.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 import { logQueryErrors } from '../_shared/pgrest.ts'
+import { readAllRows } from '../reporting-api/all_rows.ts'
 import { isSupplierPricedDefault, NON_SUPPLIER_PRICED_CATEGORY_FILTER } from '../_shared/supplier_price_defaults.ts'
 import { verifyServiceCredential } from '../_shared/service_credential.ts'
 import { digestMode, isMondayPerth, storedDigestBody } from './digest_mode.ts'
@@ -1979,8 +1980,8 @@ async function generateDigest(sb: any) {
     { data: revCurrent },
     { data: costCurrent },
     { data: revPrev },
-    { data: adsRecent },
-    { data: adsPrev7 },
+    adsRecent,
+    adsPrev7,
     { data: matchedLeads },
     { data: fixedCostsConfig },
     { data: jobsTargetConfig },
@@ -1994,10 +1995,10 @@ async function generateDigest(sb: any) {
     sb.from('monthly_revenue').select('*').eq('org_id', DEFAULT_ORG_ID).eq('month', currentMonthStart).maybeSingle(),
     sb.from('monthly_costs').select('*').eq('org_id', DEFAULT_ORG_ID).eq('month', currentMonthStart).maybeSingle(),
     sb.from('monthly_revenue').select('*').eq('org_id', DEFAULT_ORG_ID).eq('month', prevMonthStart).maybeSingle(),
-    sb.from('google_ads_daily').select('*').eq('org_id', DEFAULT_ORG_ID).gte('report_date', new Date(now.getTime() - 7 * 86400000).toISOString().split('T')[0]),
-    sb.from('google_ads_daily').select('*').eq('org_id', DEFAULT_ORG_ID)
+    readAllRows('ads this week', () => sb.from('google_ads_daily').select('*').eq('org_id', DEFAULT_ORG_ID).gte('report_date', new Date(now.getTime() - 7 * 86400000).toISOString().split('T')[0])),
+    readAllRows('ads last week', () => sb.from('google_ads_daily').select('*').eq('org_id', DEFAULT_ORG_ID)
       .gte('report_date', new Date(now.getTime() - 14 * 86400000).toISOString().split('T')[0])
-      .lt('report_date', new Date(now.getTime() - 7 * 86400000).toISOString().split('T')[0]),
+      .lt('report_date', new Date(now.getTime() - 7 * 86400000).toISOString().split('T')[0])),
     sb.from('contact_matches').select('job_id, lead_source, created_at').eq('org_id', DEFAULT_ORG_ID),
     sb.from('org_config').select('config_value').eq('org_id', DEFAULT_ORG_ID).eq('config_key', 'monthly_fixed_costs').maybeSingle(),
     sb.from('org_config').select('config_value').eq('org_id', DEFAULT_ORG_ID).eq('config_key', 'monthly_jobs_target').maybeSingle(),

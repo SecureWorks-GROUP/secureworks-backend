@@ -1,0 +1,12 @@
+-- Contract fixture for 20261228090000. Everything it needs was made by the
+-- 20261226100550 case. The rows below are the older shapes it must carry over:
+-- empty key columns, and the open rights Supabase gives a new table.
+GRANT ALL ON public.google_ads_daily, public.google_ads_campaigns, public.google_ads_search_terms,
+  public.google_ads_keywords, public.google_ads_ads, public.google_ads_landing_pages,
+  public.google_ads_conversions, public.google_ads_negatives, public.google_ads_sync_runs TO anon, authenticated;
+GRANT ALL ON public.google_ads_monthly TO authenticated;
+INSERT INTO public.organisations (id, name) VALUES ('ad500000-0000-4000-8000-00000000000a', 'Old rows') ON CONFLICT DO NOTHING;
+INSERT INTO public.google_ads_landing_pages (org_id, report_date, campaign_id, landing_page_url, cost_micros)
+  VALUES ('ad500000-0000-4000-8000-00000000000a', '2026-01-05', NULL, 'https://example.test/old', 7) ON CONFLICT DO NOTHING;
+INSERT INTO public.google_ads_daily (org_id, report_date, campaign_id, ad_group_id, cost_micros)
+  VALUES ('ad500000-0000-4000-8000-00000000000a', '2026-01-05', 'old', NULL, 7);
