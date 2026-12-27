@@ -2,6 +2,7 @@
 import { isSelfGeneratedMakesafeWorkOrder } from "./makesafe_builder_work_order_identity.ts";
 import { insertOrReadActiveMakesafeDocument } from "./makesafe_document_idempotency.ts";
 import { refreshMakesafeIdentityAfterWorkOrderAttach } from "./makesafe_work_order_identity_refresh.ts";
+import { builderOrderIsOfficeOnly } from "./trade_builder_money.ts";
 
 export const SOURCE_PERSIST_RECOVERY_NOTIFICATION_SUPPRESSION =
   "captain_authorized_exact_source_persist_recovery";
@@ -539,7 +540,11 @@ export async function ensureIntakeWorkOrderEvidence(
                 },
               }
               : {}),
-            visible_to_trades: true,
+            visible_to_trades: !(await builderOrderIsOfficeOnly(client, {
+              jobId,
+              type: "work_order",
+              fileName,
+            })),
           },
           select: "id",
         });
