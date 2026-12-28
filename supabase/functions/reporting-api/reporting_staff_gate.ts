@@ -1,4 +1,4 @@
-// Staff gate for reporting-api job_context / job_intelligence.
+// Staff gate for reporting-api job_context / job_intelligence / google_ads_report.
 //
 // Role names match OPS_API_STAFF_OPERATOR_ROLES in ops-api/index.ts
 // (admin / owner / ops_manager). Do not import that file here — it boots
@@ -25,6 +25,7 @@ export const REPORTING_API_STAFF_OPERATOR_ROLES = new Set([
 export const REPORTING_API_STAFF_ACTIONS = new Set([
   "job_context",
   "job_intelligence",
+  "google_ads_report",
 ]);
 
 export const REPORTING_STAFF_JWT_REQUIRED = {

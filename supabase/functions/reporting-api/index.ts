@@ -10,6 +10,7 @@
 //   dashboard_summary   — Revenue, profit, margins, receivables for Reports tab
 //   job_profitability   — Per-job P&L for Job P&L tab (money from v_job_profit)
 //   marketing_summary   — Google Ads + attribution for Marketing tab
+//   google_ads_report   — what the Google Ads feed holds, read only (office staff and server keys)
 //   trends              — 12-month revenue/margin/win-rate trends
 //   sales_breakdown     — Revenue by job type, suburb, pipeline velocity
 // ════════════════════════════════════════════════════════════
@@ -23,6 +24,8 @@ import {
 import { decideReportingStaffAuth, reportingApiCallerSeesStaffDetail } from './reporting_staff_gate.ts'
 import { businessEventTimelineItem, JOB_CONTEXT_EVENT_SELECT, latestCommsAt as latestCustomerCommsAt } from './job_context_timeline.ts'
 import { verifyServiceCredential } from '../_shared/service_credential.ts'
+import { googleAdsReport } from './google_ads_report.ts'
+import { readAllRows } from './all_rows.ts'
 import { jobProfitabilityAction, type JobProfitabilityDetail } from './job_profitability.ts'
 import { buildCommissionSummary, readAcceptedRevisionCommissions, readCommissionProfitRows } from './commission_summary.ts'
 import { loadTeamActivity, teamActivityResponse } from './team_activity.ts'
@@ -255,6 +258,10 @@ serve(async (req: Request) => {
       }
       case 'marketing_summary':
         return json(await marketingSummary(sb))
+      case 'google_ads_report': {
+        const report = await googleAdsReport(sb, DEFAULT_ORG_ID, url.searchParams)
+        return json(report.body, report.status)
+      }
       case 'trends':
         return json(await trends(sb, url.searchParams.get('division') || undefined))
       case 'sales_breakdown':
@@ -338,7 +345,7 @@ serve(async (req: Request) => {
       case 'chat_logs':
         return json(await getChatLogs(sb, url.searchParams))
       default:
-        return json({ error: 'Unknown action. Use: dashboard_summary, job_profitability, marketing_summary, trends, sales_breakdown, insights, debt_followup, ceo_report, sales_summary, sales_pipeline, sales_performance, sales_leads, sales_alerts, sales_snooze, sales_quick_action, reconcile_transaction, cash_waterfall, cash_leak_detection, performance_benchmarks, job_context, portfolio_summary, job_intelligence, chat_logs' }, 400)
+        return json({ error: 'Unknown action. Use: dashboard_summary, job_profitability, marketing_summary, google_ads_report, trends, sales_breakdown, insights, debt_followup, ceo_report, sales_summary, sales_pipeline, sales_performance, sales_leads, sales_alerts, sales_snooze, sales_quick_action, reconcile_transaction, cash_waterfall, cash_leak_detection, performance_benchmarks, job_context, portfolio_summary, job_intelligence, chat_logs' }, 400)
     }
   } catch (err) {
     console.error(`reporting-api [${action}] error:`, err)
@@ -840,12 +847,12 @@ async function marketingSummary(sb: any) {
 
   // Get all daily data for the last 12 months (dashboard will filter by selected period)
   const oneYearAgo = new Date(now.getTime() - 365 * 86400000).toISOString().split('T')[0]
-  const { data: allDaily } = await sb
+  const allDaily = await readAllRows('ads daily', () => sb
     .from('google_ads_daily')
     .select('report_date, campaign_id, campaign_name, impressions, clicks, cost_micros, conversions, conversion_value')
     .eq('org_id', DEFAULT_ORG_ID)
     .gte('report_date', oneYearAgo)
-    .order('report_date', { ascending: true })
+    .order('report_date', { ascending: true }))
 
   // Filter for 90-day stats
   const adsRolling = (allDaily || []).filter((r: any) => r.report_date >= ninetyDaysAgo)
@@ -1160,11 +1167,11 @@ async function marketingSummary(sb: any) {
     .slice(0, 100)
 
   // ── Keywords: top 50 by spend in last 90 days ──
-  const { data: kwData } = await sb
+  const kwData = await readAllRows('ads keywords', () => sb
     .from('google_ads_keywords')
     .select('keyword_text, match_type, campaign_name, ad_group_name, impressions, clicks, cost_micros, conversions')
     .eq('org_id', DEFAULT_ORG_ID)
-    .gte('report_date', ninetyDaysAgo)
+    .gte('report_date', ninetyDaysAgo))
 
   // Aggregate keywords across dates (same keyword may appear on multiple days)
   const kwAgg: Record<string, any> = {}
@@ -1189,11 +1196,11 @@ async function marketingSummary(sb: any) {
     }))
 
   // ── Landing pages: top 30 by clicks in last 90 days ──
-  const { data: lpData } = await sb
+  const lpData = await readAllRows('ads landing pages', () => sb
     .from('google_ads_landing_pages')
     .select('landing_page_url, campaign_id, impressions, clicks, cost_micros, conversions')
     .eq('org_id', DEFAULT_ORG_ID)
-    .gte('report_date', ninetyDaysAgo)
+    .gte('report_date', ninetyDaysAgo))
 
   // Aggregate landing pages across dates
   const lpAgg: Record<string, any> = {}
@@ -1519,12 +1526,11 @@ async function trends(sb: any, division?: string) {
   }
 
   // Google Ads spend trend (monthly)
-  const { data: adsTrend } = await sb
+  const adsTrend = await readAllRows('ads trend', () => sb
     .from('google_ads_monthly')
     .select('month, spend, clicks, conversions, impressions')
     .eq('org_id', DEFAULT_ORG_ID)
-    .gte('month', twelveMonthsAgo)
-    .order('month', { ascending: true })
+    .gte('month', twelveMonthsAgo), ['month', 'campaign_id', 'campaign_name', 'ad_group_id', 'ad_group_name'])
 
   // Aggregate ads by month (may have multiple campaigns per month)
   const adsSpend: number[] = []
@@ -2787,11 +2793,11 @@ async function budgetBurn(sb: any) {
   const daysLeft = daysInMonth - dayOfMonth
 
   // MTD ad spend from google_ads_daily
-  const { data: adsRows } = await sb
+  const adsRows = await readAllRows('ads month to date', () => sb
     .from('google_ads_daily')
     .select('cost_micros')
     .eq('org_id', DEFAULT_ORG_ID)
-    .gte('report_date', currentMonthStart)
+    .gte('report_date', currentMonthStart))
 
   const mtdSpend = (adsRows || []).reduce((s: number, r: any) => s + (Number(r.cost_micros) || 0), 0) / 1_000_000
 

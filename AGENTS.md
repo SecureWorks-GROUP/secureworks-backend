@@ -4814,11 +4814,21 @@ Tests: ops_api_operator_auth_test.ts.
 
 ## reporting-api Jarvis Reads Are Staff-Only
 
-`job_context` and `job_intelligence` reuse the ops-api staff set
-(admin/owner/ops_manager) in `reporting_staff_gate.ts`. A trade JWT is 403
+`job_context`, `job_intelligence` and `google_ads_report` reuse the ops-api staff
+set (admin/owner/ops_manager) in `reporting_staff_gate.ts`. A trade JWT is 403
 `operator_access_required`; service-role and `OPS_AGENT_SERVER_KEY` still pass.
 Do not gate any other reporting-api action. Tests:
 `reporting_staff_gate_test.ts`.
+
+## The Google Ads Feed Is Read-Only, Counted Once, And Says How Current It Is
+
+A script in our Google Ads account posts to `google-ads-ingest` (rules in
+`ingest.ts`; `index.ts` must keep `--no-verify-jwt` in its first 30 lines).
+Agents read it only through `reporting-api?action=google_ads_report`, which adds
+up in SQL (`google_ads_report`). Never sum `google_ads_daily` with
+`google_ads_campaigns`, nor a blank `ad_group_id` row with ad group rows: both are
+the same spend. A day with no rows is unknown, never $0. This repo is public: no
+account number, key or key hash goes in it. Contract: `docs/google-ads-feed.md`.
 
 ## reporting-api `job_profitability` Reads v_job_profit; Unknown Is Null With A Reason
 
