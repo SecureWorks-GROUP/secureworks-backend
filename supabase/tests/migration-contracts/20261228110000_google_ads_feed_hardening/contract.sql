@@ -137,7 +137,7 @@ GRANT SELECT ON public.users TO authenticated;
 CREATE FUNCTION pg_temp.seen(who text) RETURNS text LANGUAGE plpgsql AS $$
 DECLARE a bigint; b bigint;
 BEGIN
-  PERFORM set_config('request.jwt.claims', json_build_object('sub', 'ad500000-0000-4000-8000-0000000000' || who)::text, true);
+  PERFORM set_config('request.jwt.claim.sub', 'ad500000-0000-4000-8000-0000000000' || who, true);
   SET LOCAL ROLE authenticated;
   EXECUTE 'SELECT count(*) FROM public.google_ads_campaigns' INTO a;
   EXECUTE 'SELECT count(*) FROM public.google_ads_monthly' INTO b;
