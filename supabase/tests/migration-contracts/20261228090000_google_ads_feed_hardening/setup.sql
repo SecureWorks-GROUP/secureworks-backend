@@ -10,3 +10,9 @@ INSERT INTO public.google_ads_landing_pages (org_id, report_date, campaign_id, l
   VALUES ('ad500000-0000-4000-8000-00000000000a', '2026-01-05', NULL, 'https://example.test/old', 7) ON CONFLICT DO NOTHING;
 INSERT INTO public.google_ads_daily (org_id, report_date, campaign_id, ad_group_id, cost_micros)
   VALUES ('ad500000-0000-4000-8000-00000000000a', '2026-01-05', 'old', NULL, 7);
+-- The older receiver sent an empty match type, and empty never matches itself, so
+-- a re-sent keyword or day could be held twice.
+INSERT INTO public.google_ads_daily (org_id, report_date, campaign_id, ad_group_id, cost_micros, synced_at)
+  VALUES ('ad500000-0000-4000-8000-00000000000a', '2026-01-05', 'old', NULL, 3, '2026-01-06');
+INSERT INTO public.google_ads_keywords (org_id, report_date, campaign_id, ad_group_id, keyword_text, match_type, cost_micros, synced_at) VALUES
+  ('ad500000-0000-4000-8000-00000000000a', '2026-01-05', 'old', 'a', 'fence', NULL, 3, '2026-01-06'), ('ad500000-0000-4000-8000-00000000000a', '2026-01-05', 'old', 'a', 'fence', NULL, 7, '2026-01-07');

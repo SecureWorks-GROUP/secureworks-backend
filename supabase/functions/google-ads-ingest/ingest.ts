@@ -38,15 +38,17 @@ const text = (v: unknown, max = 500) =>
 export function figure(v: unknown): number | null {
   if (v === undefined || v === null || v === "" || v === "--") return null;
   if (typeof v !== "number" && typeof v !== "string") return NaN;
-  const n = Number(String(v).replace(/,/g, "").trim());
+  const s = String(v).replace(/,/g, "").trim();
+  const n = s === "" ? NaN : Number(s);
   return Number.isFinite(n) && n >= 0 ? n : NaN;
 }
 
-/** An impression share: "45.2%", "< 10%" or 0.45. Shown as given; blank when it cannot be read. */
+/** An impression share, kept as a part of 1: "45.2%" and 0.452 are the same. Blank when it cannot be read. */
 export function share(v: unknown): number | null {
   if (v === undefined || v === null || v === "") return null;
   const n = Number(String(v).replace(/[%<>\s]/g, "") || NaN);
-  return Number.isFinite(n) ? n : null;
+  if (!Number.isFinite(n)) return null;
+  return String(v).includes("%") ? Math.round(n * 100) / 10_000 : n;
 }
 
 export function realDay(v: unknown): string | null {
@@ -287,6 +289,8 @@ export function readRows(
   raw: unknown[],
   account: string,
   expected: string,
+  // The day it is now in Perth. A later one is a mistake.
+  today: string,
 ) {
   const byKey = new Map<string, Row>();
   let rejected = 0;
@@ -299,6 +303,7 @@ export function readRows(
       const own = digits((item as Row).customer_id);
       if (expected && own && own !== expected) throw new BadRow();
       const row = spec.map(item as Row, account);
+      if (String(row.report_date ?? "") > today) throw new BadRow();
       const key = JSON.stringify(spec.key.map((k) => row[k]));
       const before = byKey.get(key);
       if (before) {
@@ -413,7 +418,9 @@ async function receive(
   const { db } = opts;
   if (body.ping === true) return answer({ ok: true, service: "google-ads-ingest" });
 
-  const at = (opts.now?.() ?? new Date()).toISOString();
+  const now = opts.now?.() ?? new Date();
+  const at = now.toISOString();
+  const today = new Date(now.getTime() + 8 * 3_600_000).toISOString().slice(0, 10);
   const meta =
     (body.meta && typeof body.meta === "object" ? body.meta : {}) as Row;
   const expected = digits(opts.expectedCustomerId);
@@ -481,17 +488,34 @@ async function receive(
   const problems: string[] = [];
   const days: string[] = [];
   let dailyDays: string[] = [];
+  let lists = 0;
   for (const [name, spec] of Object.entries(SPECS)) {
-    const raw = name === "ad_groups"
-      ? body.rows ?? body.ad_groups ?? body.data
-      : body[name];
-    if (raw === undefined || raw === null) continue;
-    if (!Array.isArray(raw)) {
+    // Daily rows may come under any of three names, or more than one.
+    const given =
+      (name === "ad_groups" ? [body.rows, body.ad_groups, body.data] : [
+        body[name],
+      ]).filter((v) => v !== undefined && v !== null);
+    if (!given.length) continue;
+    lists++;
+    if (!given.every(Array.isArray)) {
       problems.push(`${name}_not_a_list`);
       continue;
     }
-    if (raw.length === 0) continue;
-    const { rows, rejected, repeated } = readRows(spec, raw, account, expected);
+    const raw = given.flat() as unknown[];
+    if (raw.length === 0) {
+      // It could be a script fault, so an empty list never clears what is held.
+      if (spec.list && meta.full_snapshot === true) {
+        problems.push(`${name}_empty_list_ignored`);
+      }
+      continue;
+    }
+    const { rows, rejected, repeated } = readRows(
+      spec,
+      raw,
+      account,
+      expected,
+      today,
+    );
     const out: TableResult = { upserted: 0, errors: 0, rejected, repeated };
     counts[name] = out;
     const onConflict = ["org_id", ...spec.key].join(",");
@@ -535,12 +559,14 @@ async function receive(
       list[0],
       list[0],
     ]);
+  if (!lists) problems.push("nothing_recognised");
   if (dailyDays.length) {
     const [p_from, p_to] = range(dailyDays);
     const { error } = await db.rpc("google_ads_drop_double_totals", {
       p_org: ORG_ID,
       p_from,
       p_to,
+      p_whole: !counts.ad_groups.errors && !counts.ad_groups.rejected,
     });
     if (error) {
       problems.push("double_totals_not_checked");
@@ -559,8 +585,9 @@ async function receive(
   const clean = !failed && !rejected && !problems.length;
   const status = saved ? (clean ? "ok" : "partial") : clean ? "empty" : "failed";
   const recorded = await record(status, counts);
+  const good = (status === "ok" || status === "empty") && recorded;
   return answer({
-    success: status === "ok" && recorded,
+    success: good,
     status,
     account_check: accountCheck,
     saved,
@@ -570,5 +597,5 @@ async function receive(
     run_recorded: recorded,
     results: counts,
     // 207: something was kept and something was not. Sending again is safe.
-  }, failed && !saved ? 500 : status === "ok" && recorded ? 200 : status === "failed" ? 422 : 207);
+  }, failed && !saved ? 500 : good ? 200 : status === "failed" ? 422 : 207);
 }

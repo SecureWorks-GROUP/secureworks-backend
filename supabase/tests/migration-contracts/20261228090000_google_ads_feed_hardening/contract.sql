@@ -8,7 +8,8 @@ END $$;
 
 -- Rows from before the change are kept, with their empty keys filled.
 SELECT pg_temp.is((SELECT campaign_id || '|' || cost_micros FROM public.google_ads_landing_pages WHERE landing_page_url = 'https://example.test/old'), '|7', 'old landing page');
-SELECT pg_temp.is((SELECT ad_group_id || '|' || cost_micros FROM public.google_ads_daily WHERE campaign_id = 'old'), '|7', 'old daily row');
+SELECT pg_temp.is((SELECT ad_group_id || '|' || cost_micros FROM public.google_ads_daily WHERE campaign_id = 'old'), '|7', 'old daily row, newest of two');
+SELECT pg_temp.is((SELECT string_agg(match_type || '|' || cost_micros, ',') FROM public.google_ads_keywords WHERE campaign_id = 'old'), '|7', 'the newest of two old keyword rows');
 
 INSERT INTO public.organisations (id, name) VALUES
   ('ad500000-0000-4000-8000-000000000001', 'Ours'), ('ad500000-0000-4000-8000-000000000002', 'Another company');
@@ -73,6 +74,21 @@ SELECT pg_temp.is((SELECT j::text LIKE '%SECRETERRORTEXT%' OR j::text LIKE '%111
 SELECT pg_temp.is((SELECT (j->'totals'->'recent_deliveries'->0->>'rows_saved') || '|' || (j->'totals'->'recent_deliveries'->0->>'rows_failed') || '|' || (j->'last_delivery'->>'account_ending') FROM h), '5|2|3333', 'feed health counts');
 SELECT pg_temp.is((SELECT public.google_ads_report('ad500000-0000-4000-8000-000000000003', 'spend', '2026-12-18', '2026-12-21')->>'summary' LIKE 'No Google Ads data%not the same as no spend.'), true, 'nothing received is said');
 
+-- Nothing held is unknown, never $0.
+SELECT pg_temp.is((SELECT public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-11-01', '2026-11-05')->'totals'->'spend'), 'null'::jsonb, 'an empty period has no spend figure');
+SELECT pg_temp.is((SELECT public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-12-18', '2026-12-20', p_campaign_id => '404')->'totals'->'spend'), 'null'::jsonb, 'an unknown campaign has no spend figure');
+SELECT pg_temp.is((SELECT public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-12-18', '2026-12-20', p_campaign_id => '404')->>'summary' LIKE '%unknown, not zero%'), true, 'and says so');
+SELECT pg_temp.is((SELECT public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-12-20', '2026-12-20', p_campaign_id => '2')->'totals'->>'spend'), '0.00', 'a paused campaign Google reported at nought is nought');
+-- Today's rows do not hide yesterday's gap.
+SAVEPOINT today;
+INSERT INTO public.google_ads_daily (org_id, report_date, campaign_id, ad_group_id, cost_micros) VALUES ('ad500000-0000-4000-8000-000000000001', '2026-12-22', '1', 'a', 1000000);
+SELECT pg_temp.is((SELECT public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-12-20', '2026-12-22', p_today => '2026-12-22')->'freshness'->>'days_missing'), '1', 'yesterday is still missing');
+SELECT pg_temp.is((SELECT public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-12-20', '2026-12-22', p_today => '2026-12-22')->>'summary' LIKE '%Today is not finished%not saved in full%'), true, 'part of today, and a part delivery, are said');
+-- The newest delivery stands: a part-day campaign row gives way to a later daily one.
+INSERT INTO public.google_ads_campaigns (org_id, report_date, campaign_id, cost_micros, synced_at) VALUES ('ad500000-0000-4000-8000-000000000001', '2026-12-22', '1', 500000, now() - interval '1 day');
+SELECT pg_temp.is((SELECT (public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-12-22', '2026-12-22')->'totals'->>'spend')::numeric), 1.00, 'newest delivery stands');
+ROLLBACK TO today;
+
 -- Bad requests are refused.
 DO $$
 DECLARE c text;
@@ -89,8 +105,15 @@ BEGIN
   END LOOP;
 END $$;
 
--- The receiver's tidy-up removes only the whole-campaign row that has ad groups beside it.
-SELECT pg_temp.is(public.google_ads_drop_double_totals('ad500000-0000-4000-8000-000000000001', '2026-12-18', '2026-12-20'), 1, 'one double total dropped');
+-- Part of a day's ad groups never replaces the whole; a newer whole row replaces older ad groups.
+SAVEPOINT tidy;
+SELECT pg_temp.is(public.google_ads_drop_double_totals('ad500000-0000-4000-8000-000000000001', '2026-12-18', '2026-12-20', false), 2, 'part saved: the ad groups go');
+ROLLBACK TO tidy;
+UPDATE public.google_ads_daily SET synced_at = now() + interval '1 hour' WHERE org_id = 'ad500000-0000-4000-8000-000000000001' AND ad_group_id = '';
+SELECT pg_temp.is(public.google_ads_drop_double_totals('ad500000-0000-4000-8000-000000000001', '2026-12-18', '2026-12-20', true), 2, 'newer whole row: the ad groups go');
+ROLLBACK TO tidy;
+-- The usual tidy-up removes only the whole-campaign row that has ad groups beside it.
+SELECT pg_temp.is(public.google_ads_drop_double_totals('ad500000-0000-4000-8000-000000000001', '2026-12-18', '2026-12-20', true), 1, 'one double total dropped');
 SELECT pg_temp.is((SELECT sum(cost_micros) FROM public.google_ads_daily WHERE org_id = 'ad500000-0000-4000-8000-000000000001' AND report_date < '2026-12-20'), 110000000::numeric, 'plain sums are right after it');
 
 -- Who may read.
@@ -127,7 +150,7 @@ BEGIN
   END LOOP;
   IF has_table_privilege('authenticated', 'public.google_ads_sync_runs', 'SELECT') THEN RAISE EXCEPTION 'the delivery log is readable'; END IF;
   IF has_function_privilege('authenticated', 'public.google_ads_report(uuid,text,date,date,text,text,integer,date)', 'EXECUTE')
-    OR has_function_privilege('authenticated', 'public.google_ads_drop_double_totals(uuid,date,date)', 'EXECUTE')
+    OR has_function_privilege('authenticated', 'public.google_ads_drop_double_totals(uuid,date,date,boolean)', 'EXECUTE')
     OR NOT has_function_privilege('service_role', 'public.google_ads_report(uuid,text,date,date,text,text,integer,date)', 'EXECUTE') THEN
     RAISE EXCEPTION 'the report must be the server''s alone';
   END IF;

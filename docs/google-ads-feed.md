@@ -14,10 +14,11 @@ Figures go one way: Google Ads, to our database, to a read-only report. Nothing 
 The body holds any of `rows` (or `ad_groups`), `campaigns`, `keywords`, `search_terms`, `ads`, `landing_pages`, `conversions` and `negatives`, plus `meta` (`customer_id`, `currency_code`, `time_zone`, `date_from`, `date_to`, `script_version`). Dates are `YYYY-MM-DD`. Money is `cost` in dollars or `cost_micros`. `{"ping": true}` checks the key and saves nothing.
 
 - Sending the same days again replaces them.
-- A row with a bad date, no cost, or a figure that cannot be read is refused and counted. It is never saved as nought.
-- `conversions` and `negatives` are lists of what exists now. Send the whole list in one delivery with `meta.full_snapshot: true` and anything no longer on it is removed.
-- A campaign with no ad groups (Performance Max) must come in `campaigns`, or as a `rows` line with a blank `ad_group_id`.
-- 200 all saved. 207 partly saved: send again. 409 wrong account. 422 nothing usable. 500 nothing saved.
+- A row with a bad or future date, no cost, or a figure that cannot be read is refused and counted. Its cost is never saved as nought. Missing impressions, clicks or conversions count as 0.
+- `conversions` and `negatives` are lists of what exists now. Send the whole list in one delivery with `meta.full_snapshot: true` and anything no longer on it is removed. An empty list is ignored and said, in case it is a fault.
+- Send a campaign with no ad groups (Performance Max) as a `rows` line with a blank `ad_group_id`, as well as in `campaigns`. The older dashboard reads see only those rows.
+- When a day is held both ways the newest delivery stands. If only part of a day's ad groups was saved, the whole-campaign row stands.
+- 200 all saved, or a quiet day with nothing in the lists. 207 partly saved: send again. 409 wrong account. 422 nothing usable. 500 nothing saved.
 - Answers, logs and stored counts hold codes and numbers only.
 
 ## Report
@@ -32,6 +33,6 @@ The body holds any of `rows` (or `ad_groups`), `campaigns`, `keywords`, `search_
 | `group` | `day`, `week` or `month`, for `spend` |
 | `limit` | 1 to 100, default 25. Totals still cover every row, and `rows_left_out` counts the rest |
 
-Every answer has a plain `summary` and a `freshness` block: the latest day held, when it arrived, and how many days in the period have no data.
+Every answer has a plain `summary` and a `freshness` block: the latest day held, when it arrived, and how many days in the period have no data. When nothing is held, spend is empty, never 0.
 
 `marketing_summary` is the older dashboard read. It shares ad spend across all won jobs, so use `google_ads_report` for what Google charged.

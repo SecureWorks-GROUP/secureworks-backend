@@ -213,7 +213,10 @@ Deno.test("an unrecorded delivery is not a success", async () => {
 Deno.test("days sent are checked for spend held twice", async () => {
   const f = await fixture();
   await send(f, { meta, rows: [row(), row({ date: "2026-12-24" })] });
-  assertEquals(f.calls.find((c: Any) => c.rpc)?.args, { p_org: "00000000-0000-0000-0000-000000000001", p_from: "2026-12-24", p_to: "2026-12-26" });
+  assertEquals(f.calls.find((c: Any) => c.rpc)?.args, { p_org: "00000000-0000-0000-0000-000000000001", p_from: "2026-12-24", p_to: "2026-12-26", p_whole: true });
+  const part = await fixture();
+  await send(part, { meta, rows: [row(), row({ ad_group_id: "b", cost: "lots" })] });
+  assertEquals(part.calls.find((c: Any) => c.rpc)?.args.p_whole, false, "part of a day never replaces the whole");
   const bad = await fixture({ google_ads_drop_double_totals: { code: "57014", message: LEAK } });
   assertEquals((await send(bad, { meta, rows: [row()] })).body.problems, ["double_totals_not_checked"]);
 });
@@ -228,10 +231,19 @@ Deno.test("a removed negative goes only when the whole list arrived", async () =
   assertEquals(kept(), ["free", "jobs"]);
   await send(f, { meta: { ...meta, full_snapshot: true }, negatives: [n("free"), {}] }, later);
   assertEquals(kept(), ["free", "jobs"]);
-  await send(f, { meta: { ...meta, full_snapshot: true }, negatives: [] }, later);
+  assertEquals((await send(f, { meta: { ...meta, full_snapshot: true }, negatives: [] }, later)).body.problems, ["negatives_empty_list_ignored"]);
   assertEquals(kept(), ["free", "jobs"]);
   await send(f, { meta: { ...meta, full_snapshot: true }, negatives: [n("free")] }, later);
   assertEquals(kept(), ["free"]);
+});
+
+Deno.test("daily rows under two names are both kept, and a day that has not come is refused", async () => {
+  const f = await fixture();
+  const r = await send(f, { meta, rows: [row({ campaign_id: "9", ad_group_id: "" })], ad_groups: [row()] });
+  assertEquals([r.body.saved, f.tables.google_ads_daily.length], [2, 2]);
+  assertEquals((await send(f, { meta, rows: [], ad_groups: [row({ ad_group_id: "z" })] })).body.saved, 1);
+  assertEquals((await send(f, { meta, rows: [row({ date: "2099-01-01" })] })).body.rejected, 1);
+  assertEquals((await send(f, { meta, rows: [row({ date: "2026-12-27" })] })).body.saved, 1, "today in Perth");
 });
 
 Deno.test("a long list is saved in batches", async () => {
@@ -240,15 +252,18 @@ Deno.test("a long list is saved in batches", async () => {
   assertEquals([r.body.saved, f.calls.filter((c: Any) => c.upsert).map((c: Any) => c.rows)], [450, [200, 200, 50]]);
 });
 
-Deno.test("nothing sent is empty, not a good delivery; broken JSON is refused", async () => {
+Deno.test("a quiet day is accepted and recorded as empty; a body with nothing it knows is not", async () => {
   const f = await fixture();
-  assertEquals((await send(f, { meta, rows: [] })).body.status, "empty");
+  const quiet = await send(f, { rows: [] });
+  assertEquals([quiet.status, quiet.body.success, quiet.body.status, f.tables.google_ads_sync_runs[0].status], [200, true, "empty", "empty"]);
+  const odd = await send(f, { meta, adgroups: [row()] });
+  assertEquals([odd.status, odd.body.success, odd.body.problems], [422, false, ["nothing_recognised"]]);
   assertEquals((await send(f, "{oops")).body, { error: "invalid_json" });
 });
 
 Deno.test("reading what Google writes", () => {
-  assertEquals([figure("1,234.5"), figure("--"), figure(""), figure("abc"), figure(true)], [1234.5, null, null, NaN, NaN]);
-  assertEquals([share("45.2%"), share("< 10%"), share("--"), share(null), share(0)], [45.2, 10, null, null, 0]);
+  assertEquals([figure("1,234.5"), figure("--"), figure(""), figure("abc"), figure(true), figure(" "), figure(",")], [1234.5, null, null, NaN, NaN, NaN, NaN]);
+  assertEquals([share("45.2%"), share(0.452), share("< 10%"), share("--"), share(null), share(0)], [0.452, 0.452, 0.1, null, null, 0]);
   assertEquals([realDay("2026-12-26"), realDay("2026-02-30"), realDay("26/12/2026")], ["2026-12-26", null, null]);
 });
 
