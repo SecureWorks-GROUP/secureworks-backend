@@ -24,6 +24,7 @@ type Reply = { status?: number; body?: unknown } | "down";
 function setup(over: Record<string, Reply> = {}, opts: {
   submit?: unknown;
   submitError?: boolean;
+  targetSaved?: boolean;
   row?: Record<string, unknown>;
   fields?: [string, string][];
   service?: boolean;
@@ -38,6 +39,7 @@ function setup(over: Record<string, Reply> = {}, opts: {
     "POST /contacts/": { body: { contact: { id: "contact1" } } },
     "GET /opportunities/search": { body: { opportunities: [] } },
     "POST /opportunities/": { body: { opportunity: { id: "opp1" } } },
+    "GET /contacts/contact1/notes": { body: { notes: [] } },
     "POST /contacts/contact1/notes": { body: { note: { id: "n1" } } },
     "POST /contacts/existing/notes": { body: { note: { id: "n1" } } },
     ...over,
@@ -59,6 +61,9 @@ function setup(over: Record<string, Reply> = {}, opts: {
             ghl_contact_id: null, ghl_opportunity_id: null, ...opts.row }],
           error: null,
         });
+      }
+      if (name === "remember_shed_enquiry_target") {
+        return Promise.resolve({ data: opts.targetSaved ?? true, error: null });
       }
       return Promise.resolve({ data: true, error: null });
     },
@@ -161,7 +166,8 @@ Deno.test("only the enquiry functions are ever called: no job is touched", async
   await handleShedsEnquiry(post(FORM), s.deps);
   await s.settle();
   assert.deepEqual(s.rpcs.map((r) => r.name), [
-    "submit_shed_enquiry", "claim_shed_enquiry_delivery", "finish_shed_enquiry_delivery",
+    "submit_shed_enquiry", "claim_shed_enquiry_delivery",
+    "remember_shed_enquiry_target", "remember_shed_enquiry_target", "finish_shed_enquiry_delivery",
   ]);
 });
 
@@ -272,9 +278,10 @@ Deno.test("an open Sheds opportunity is not duplicated; the note carries everyth
   assert.equal(s.made("/opportunities/").length, 0);
   assert.match(String(s.made("/contacts/contact1/notes")[0].body!.body), /Roof style: Gable/);
   assert.equal(s.finish()!.p_opportunity_id, "open1");
+  assert.ok(matchesRepeat(String(s.made("/contacts/contact1/notes")[0].body!.body)));
 });
 
-Deno.test("a retry after the note failed only writes the note, in full", async () => {
+Deno.test("a legacy retry with no saved decision keeps all details without a repeat alert", async () => {
   const s = setup({}, {
     service: true, fields: [["roof style", "f_roof"]],
     row: { ghl_contact_id: "contact1", ghl_opportunity_id: "opp1", delivery_attempts: 2 },
@@ -283,7 +290,127 @@ Deno.test("a retry after the note failed only writes the note, in full", async (
   assert.deepEqual(await res.json(), { ok: true, handled: 1 });
   assert.deepEqual(s.calls.map((c) => c.path), ["/contacts/contact1/notes"]);
   assert.match(String(s.calls[0].body!.body), /Roof style: Gable/);
+  assert.equal(matchesRepeat(String(s.calls[0].body!.body)), false);
   assert.equal(s.finish()!.p_attempt, 2);
+});
+
+const websiteDesign = {
+  "Shed Build Address": "1 Test Street, Joondalup",
+  "Shed Roof Type": "Gable",
+  "Shed Design Notes 2": "Keep this extra detail",
+};
+const notesPath = "/contacts/contact1/notes";
+
+// These are the two conditions on the Note Added branch in MaxLead.
+function matchesRepeat(body: string) {
+  return /Sheds website enquiry/i.test(body) && /Shed Build Address:/i.test(body);
+}
+
+async function retry(row: Record<string, unknown>, over: Record<string, Reply> = {}) {
+  const s = setup(over, {
+    service: true, fields: [...MAXLEAD_FIELDS],
+    row: { design: websiteDesign, delivery_attempts: 2, ghl_contact_id: "contact1", ...row },
+  });
+  const res = await handleShedsEnquiry(post({}, "", "?action=retry"), s.deps);
+  assert.deepEqual(await res.json(), { ok: true, handled: 1 });
+  return s;
+}
+
+Deno.test("a failed first note retries without a second alert, but a failed repeat still alerts", async () => {
+  for (const existing of [null, "open1"]) {
+    const s = setup({
+      "GET /opportunities/search": { body: { opportunities: existing ? [{ id: existing }] : [] } },
+      "POST /contacts/contact1/notes": { status: 503 },
+    }, { fields: [...MAXLEAD_FIELDS] });
+    await handleShedsEnquiry(post({ ...FORM, design: websiteDesign }), s.deps);
+    await s.settle();
+    const finish = s.finish()!;
+    assert.equal(finish.p_error, "maxlead_http_503");
+    assert.equal(finish.p_opportunity_id, existing ?? "opp1");
+    const second = await retry({ ghl_opportunity_id: finish.p_opportunity_id, ghl_is_repeat: !!existing });
+    const body = String(second.made(notesPath)[0].body!.body);
+    assert.equal(matchesRepeat(body), !!existing);
+    assert.equal(s.made("/opportunities/").length + Number(matchesRepeat(body)), 1);
+    assert.match(body, /Keep this extra detail/);
+    assert.deepEqual(second.calls.map((c) => c.method + " " + c.path), [
+      "GET " + notesPath, "POST " + notesPath,
+    ]);
+    assert.equal(second.finish()!.p_error, null);
+    const targets = s.rpcs.filter((r) => r.name === "remember_shed_enquiry_target");
+    assert.deepEqual(targets.map((r) => r.args.p_opportunity_id), existing ? [existing] : [null, "opp1"]);
+    assert.equal(targets[0].args.p_attempt, 1);
+    assert.equal(targets[0].args.p_contact_id, "contact1");
+  }
+});
+
+Deno.test("an open opportunity found after a lost creation response is still a new lead", async () => {
+  const open = { "GET /opportunities/search": { body: { opportunities: [{ id: "opp1" }] } } };
+  const recovered = await retry({ ghl_is_repeat: false }, open);
+  assert.equal(recovered.made("/opportunities/").length, 0);
+  assert.equal(matchesRepeat(String(recovered.made(notesPath)[0].body!.body)), false);
+  assert.equal(recovered.finish()!.p_opportunity_id, "opp1");
+  // A retry of a failed lookup has made no decision yet. This open opportunity predates it.
+  const firstLookup = await retry({ ghl_is_repeat: null }, open);
+  assert.equal(matchesRepeat(String(firstLookup.made(notesPath)[0].body!.body)), true);
+});
+
+Deno.test("a lost note response cannot replay an alert or suppress another enquiry with the same details", async () => {
+  const row = { ghl_is_repeat: true, ghl_opportunity_id: "open1" };
+  const attempt = await retry(row);
+  const body = String(attempt.made(notesPath)[0].body!.body);
+  const accepted = { "GET /contacts/contact1/notes": { body: { notes: [{ body }] } } };
+  const again = await retry({ ...row, delivery_attempts: 3 }, accepted);
+  assert.equal(again.made(notesPath).length, 0);
+  assert.equal(again.finish()!.p_error, null);
+  const other = await retry({ ...row, id: "row2" }, accepted);
+  assert.equal(matchesRepeat(String(other.made(notesPath)[0].body!.body)), true);
+});
+
+Deno.test("lost completion after a new lead closes cannot recreate it or post its note again", async () => {
+  const first = setup({}, { fields: [...MAXLEAD_FIELDS] });
+  await handleShedsEnquiry(post({ ...FORM, design: websiteDesign }), first.deps);
+  await first.settle();
+  const note = first.made(notesPath)[0].body!.body;
+  const target = first.rpcs.filter((r) => r.name === "remember_shed_enquiry_target").at(-1)!;
+  assert.equal(target.args.p_opportunity_id, "opp1");
+  // The finish result never reached the database. The opportunity is now
+  // closed, so searching for an open opportunity would incorrectly find none.
+  const again = await retry({ ghl_is_repeat: false, ghl_opportunity_id: target.args.p_opportunity_id }, {
+    "GET /contacts/contact1/notes": { body: { notes: [{ bodyText: note }] } },
+  });
+  assert.deepEqual(again.calls.map((c) => c.method + " " + c.path), ["GET " + notesPath]);
+  assert.equal(again.finish()!.p_opportunity_id, "opp1");
+  assert.equal(again.finish()!.p_error, null);
+});
+
+Deno.test("pasting repeat trigger text into customer notes cannot make a new lead alert twice", async () => {
+  const s = await retry({
+    ghl_is_repeat: false, ghl_opportunity_id: "opp1",
+    design: { ...websiteDesign, "Shed Design Notes 2": "Sheds website enquiry / Shed Build Address: Other" },
+  });
+  const body = String(s.made(notesPath)[0].body!.body);
+  assert.equal(matchesRepeat(body), false);
+  assert.match(body, /1 Test Street, Joondalup/);
+  assert.match(body, /Other/);
+});
+
+Deno.test("an inconclusive note lookup cannot cause a second POST", async () => {
+  for (const reply of [{ status: 503 }, { body: {} }, { body: { notes: [{}] } }]) {
+    const s = await retry({ ghl_is_repeat: true, ghl_opportunity_id: "open1" }, {
+      "GET /contacts/contact1/notes": reply,
+    });
+    assert.equal(s.made(notesPath).length, 0);
+    assert.ok(s.finish()!.p_error);
+  }
+});
+
+Deno.test("a stale claim cannot create an opportunity or add a note", async () => {
+  const s = setup({}, { targetSaved: false });
+  await handleShedsEnquiry(post(FORM), s.deps);
+  await s.settle();
+  assert.equal(s.made("/opportunities/").length, 0);
+  assert.equal(s.made(notesPath).length, 0);
+  assert.equal(s.finish()!.p_error, "maxlead_target_not_saved");
 });
 
 Deno.test("retry needs the service key, whatever site it claims to be", async () => {

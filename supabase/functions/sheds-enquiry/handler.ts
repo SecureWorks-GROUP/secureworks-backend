@@ -122,6 +122,15 @@ async function deliverNext(id: string | null, deps: Deps): Promise<boolean> {
       token: deps.env("GHL_API_TOKEN") ?? "",
       locationId: deps.env("GHL_LOCATION_ID") ?? "",
       fields: deps.fields,
+      rememberTarget: async (contactId, opportunityId) => {
+        const saved = await deps.rpc("remember_shed_enquiry_target", {
+          p_id: row.id,
+          p_attempt: row.delivery_attempts,
+          p_contact_id: contactId,
+          p_opportunity_id: opportunityId,
+        });
+        return !saved.error && saved.data === true;
+      },
     }, deps.fetch);
     if (result.error) {
       console.error(`[sheds-enquiry] ${row.id} attempt ${row.delivery_attempts}: ${result.error}`);
