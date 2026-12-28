@@ -85,8 +85,13 @@ INSERT INTO public.google_ads_daily (org_id, report_date, campaign_id, ad_group_
 SELECT pg_temp.is((SELECT public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-12-20', '2026-12-22', p_today => '2026-12-22')->'freshness'->>'days_missing'), '1', 'yesterday is still missing');
 SELECT pg_temp.is((SELECT public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-12-20', '2026-12-22', p_today => '2026-12-22')->>'summary' LIKE '%Today is not finished%not saved in full%'), true, 'part of today, and a part delivery, are said');
 -- The newest delivery stands: a part-day campaign row gives way to a later daily one.
+UPDATE public.google_ads_daily SET ad_group_id = '' WHERE org_id = 'ad500000-0000-4000-8000-000000000001' AND report_date = '2026-12-22';
 INSERT INTO public.google_ads_campaigns (org_id, report_date, campaign_id, cost_micros, synced_at) VALUES ('ad500000-0000-4000-8000-000000000001', '2026-12-22', '1', 500000, now() - interval '1 day');
 SELECT pg_temp.is((SELECT (public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-12-22', '2026-12-22')->'totals'->>'spend')::numeric), 1.00, 'newest delivery stands');
+UPDATE public.google_ads_daily SET ad_group_id = 'a' WHERE org_id = 'ad500000-0000-4000-8000-000000000001' AND report_date = '2026-12-22';
+-- But ad groups that came later, perhaps not all of them, never undercut a campaign row.
+UPDATE public.google_ads_campaigns SET cost_micros = 5000000 WHERE org_id = 'ad500000-0000-4000-8000-000000000001' AND report_date = '2026-12-22';
+SELECT pg_temp.is((SELECT (public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-12-22', '2026-12-22')->'totals'->>'spend')::numeric), 5.00, 'a campaign row stands over ad groups');
 ROLLBACK TO today;
 
 -- Bad requests are refused.
@@ -107,13 +112,18 @@ END $$;
 
 -- Part of a day's ad groups never replaces the whole; a newer whole row replaces older ad groups.
 SAVEPOINT tidy;
-SELECT pg_temp.is(public.google_ads_drop_double_totals('ad500000-0000-4000-8000-000000000001', '2026-12-18', '2026-12-20', false), 2, 'part saved: the ad groups go');
+SELECT pg_temp.is(public.google_ads_drop_double_totals('ad500000-0000-4000-8000-000000000001', '2026-12-18', '2026-12-20', (SELECT array_agg(DISTINCT report_date || '|' || campaign_id) FROM public.google_ads_daily)), 2, 'part saved: the ad groups go');
 ROLLBACK TO tidy;
 UPDATE public.google_ads_daily SET synced_at = now() + interval '1 hour' WHERE org_id = 'ad500000-0000-4000-8000-000000000001' AND ad_group_id = '';
-SELECT pg_temp.is(public.google_ads_drop_double_totals('ad500000-0000-4000-8000-000000000001', '2026-12-18', '2026-12-20', true), 2, 'newer whole row: the ad groups go');
+SELECT pg_temp.is(public.google_ads_drop_double_totals('ad500000-0000-4000-8000-000000000001', '2026-12-18', '2026-12-20', '{}'), 2, 'newer whole row: the ad groups go');
+ROLLBACK TO tidy;
+SELECT pg_temp.is(public.google_ads_drop_double_totals('ad500000-0000-4000-8000-000000000001', '2026-12-18', '2026-12-20', ARRAY['2026-12-18|some-other-campaign']), 1, 'a bad row for one campaign leaves the others alone');
+ROLLBACK TO tidy;
+UPDATE public.google_ads_daily SET synced_at = NULL WHERE org_id = 'ad500000-0000-4000-8000-000000000001' AND ad_group_id = '';
+SELECT pg_temp.is(public.google_ads_drop_double_totals('ad500000-0000-4000-8000-000000000001', '2026-12-18', '2026-12-20', NULL), 1, 'a total with no time gives way');
 ROLLBACK TO tidy;
 -- The usual tidy-up removes only the whole-campaign row that has ad groups beside it.
-SELECT pg_temp.is(public.google_ads_drop_double_totals('ad500000-0000-4000-8000-000000000001', '2026-12-18', '2026-12-20', true), 1, 'one double total dropped');
+SELECT pg_temp.is(public.google_ads_drop_double_totals('ad500000-0000-4000-8000-000000000001', '2026-12-18', '2026-12-20', '{}'), 1, 'one double total dropped');
 SELECT pg_temp.is((SELECT sum(cost_micros) FROM public.google_ads_daily WHERE org_id = 'ad500000-0000-4000-8000-000000000001' AND report_date < '2026-12-20'), 110000000::numeric, 'plain sums are right after it');
 
 -- Who may read.
@@ -150,7 +160,7 @@ BEGIN
   END LOOP;
   IF has_table_privilege('authenticated', 'public.google_ads_sync_runs', 'SELECT') THEN RAISE EXCEPTION 'the delivery log is readable'; END IF;
   IF has_function_privilege('authenticated', 'public.google_ads_report(uuid,text,date,date,text,text,integer,date)', 'EXECUTE')
-    OR has_function_privilege('authenticated', 'public.google_ads_drop_double_totals(uuid,date,date,boolean)', 'EXECUTE')
+    OR has_function_privilege('authenticated', 'public.google_ads_drop_double_totals(uuid,date,date,text[])', 'EXECUTE')
     OR NOT has_function_privilege('service_role', 'public.google_ads_report(uuid,text,date,date,text,text,integer,date)', 'EXECUTE') THEN
     RAISE EXCEPTION 'the report must be the server''s alone';
   END IF;

@@ -48,7 +48,7 @@ export function share(v: unknown): number | null {
   if (v === undefined || v === null || v === "") return null;
   const n = Number(String(v).replace(/[%<>\s]/g, "") || NaN);
   if (!Number.isFinite(n)) return null;
-  return String(v).includes("%") ? Math.round(n * 100) / 10_000 : n;
+  return String(v).includes("%") || n > 1 ? Math.round(n * 100) / 10_000 : n;
 }
 
 export function realDay(v: unknown): string | null {
@@ -295,6 +295,8 @@ export function readRows(
   const byKey = new Map<string, Row>();
   let rejected = 0;
   let repeated = 0;
+  // The day and campaign of each refused row. null: it could not be told.
+  const refused: (string | null)[] = [];
   for (const item of raw) {
     try {
       if (!item || typeof item !== "object" || Array.isArray(item)) {
@@ -321,9 +323,12 @@ export function readRows(
     } catch (e) {
       if (!(e instanceof BadRow)) throw e;
       rejected++;
+      const r = (item && typeof item === "object" ? item : {}) as Row;
+      const d = realDay(r.date ?? r.report_date);
+      refused.push(d && d <= today && r.campaign_id ? `${d}|${String(r.campaign_id).trim()}` : null);
     }
   }
-  return { rows: [...byKey.values()], rejected, repeated };
+  return { rows: [...byKey.values()], rejected, repeated, refused };
 }
 
 async function sha256(value: string): Promise<Uint8Array> {
@@ -488,6 +493,9 @@ async function receive(
   const problems: string[] = [];
   const days: string[] = [];
   let dailyDays: string[] = [];
+  // Days and campaigns with some ad groups missing.
+  let part: (string | null)[] = [];
+  const notices: string[] = [];
   let lists = 0;
   for (const [name, spec] of Object.entries(SPECS)) {
     // Daily rows may come under any of three names, or more than one.
@@ -505,11 +513,11 @@ async function receive(
     if (raw.length === 0) {
       // It could be a script fault, so an empty list never clears what is held.
       if (spec.list && meta.full_snapshot === true) {
-        problems.push(`${name}_empty_list_ignored`);
+        notices.push(`${name}_empty_list_ignored`);
       }
       continue;
     }
-    const { rows, rejected, repeated } = readRows(
+    const { rows, rejected, repeated, refused } = readRows(
       spec,
       raw,
       account,
@@ -518,6 +526,7 @@ async function receive(
     );
     const out: TableResult = { upserted: 0, errors: 0, rejected, repeated };
     counts[name] = out;
+    if (name === "ad_groups") part = refused;
     const onConflict = ["org_id", ...spec.key].join(",");
     for (let i = 0; i < rows.length; i += CHUNK) {
       const chunk = rows.slice(i, i + CHUNK).map((r) => ({
@@ -528,6 +537,9 @@ async function receive(
       const { error } = await db.from(spec.table).upsert(chunk, { onConflict });
       if (error) {
         out.errors += chunk.length;
+        if (name === "ad_groups") {
+          part.push(...rows.slice(i, i + CHUNK).map((r) => `${r.report_date}|${r.campaign_id}`));
+        }
         out.code = errorCode(error);
         log(`google_ads_ingest save_failed table=${spec.table} code=${out.code}`);
       } else {
@@ -560,13 +572,17 @@ async function receive(
       list[0],
     ]);
   if (!lists) problems.push("nothing_recognised");
-  if (dailyDays.length) {
+  // A refused row that names no day or campaign could belong to any of them, so
+  // nothing is taken out. The report still counts each day once.
+  if (dailyDays.length && part.includes(null)) {
+    problems.push("double_totals_not_checked");
+  } else if (dailyDays.length) {
     const [p_from, p_to] = range(dailyDays);
     const { error } = await db.rpc("google_ads_drop_double_totals", {
       p_org: ORG_ID,
       p_from,
       p_to,
-      p_whole: !counts.ad_groups.errors && !counts.ad_groups.rejected,
+      p_part: [...new Set(part)],
     });
     if (error) {
       problems.push("double_totals_not_checked");
@@ -594,6 +610,7 @@ async function receive(
     failed,
     rejected,
     problems,
+    notices,
     run_recorded: recorded,
     results: counts,
     // 207: something was kept and something was not. Sending again is safe.

@@ -31,6 +31,12 @@ DELETE FROM public.google_ads_keywords a USING public.google_ads_keywords b
 WHERE (a.org_id, a.report_date, a.campaign_id, a.ad_group_id, a.keyword_text, coalesce(a.match_type, ''))
     = (b.org_id, b.report_date, b.campaign_id, b.ad_group_id, b.keyword_text, coalesce(b.match_type, ''))
   AND (coalesce(a.synced_at, '-infinity'), a.id) < (coalesce(b.synced_at, '-infinity'), b.id);
+-- The older receiver kept a share of 45.2% as 45.2. It is now kept as 0.452.
+UPDATE public.google_ads_campaigns SET
+  search_impression_share = CASE WHEN search_impression_share > 1 THEN search_impression_share / 100 ELSE search_impression_share END,
+  search_budget_lost_impression_share = CASE WHEN search_budget_lost_impression_share > 1 THEN search_budget_lost_impression_share / 100 ELSE search_budget_lost_impression_share END,
+  search_rank_lost_impression_share = CASE WHEN search_rank_lost_impression_share > 1 THEN search_rank_lost_impression_share / 100 ELSE search_rank_lost_impression_share END
+WHERE greatest(search_impression_share, search_budget_lost_impression_share, search_rank_lost_impression_share) > 1;
 UPDATE public.google_ads_daily SET ad_group_id = '' WHERE ad_group_id IS NULL;
 ALTER TABLE public.google_ads_daily
   ALTER COLUMN ad_group_id SET DEFAULT '', ALTER COLUMN ad_group_id SET NOT NULL;
@@ -74,9 +80,10 @@ GRANT SELECT ON public.google_ads_monthly TO authenticated;
 -- One day of a campaign must be held as ad groups or as one whole-campaign row
 -- (blank ad group), never both, or its spend is added twice. The receiver calls
 -- this after every delivery. The newest of the two stays, and ad groups when they
--- came together. If only part of the ad groups was saved (p_whole false), the
+-- came together. Where only part of a campaign's ad groups was saved that day
+-- (listed in p_part as day|campaign), the
 -- whole-campaign row stays, because the ad groups do not add up to the day.
-CREATE OR REPLACE FUNCTION public.google_ads_drop_double_totals(p_org uuid, p_from date, p_to date, p_whole boolean)
+CREATE OR REPLACE FUNCTION public.google_ads_drop_double_totals(p_org uuid, p_from date, p_to date, p_part text[])
 RETURNS integer
 LANGUAGE plpgsql SECURITY INVOKER
 SET search_path = ''
@@ -86,7 +93,9 @@ DECLARE
 BEGIN
   WITH both_held AS (
     SELECT d.report_date, d.campaign_id,
-      NOT p_whole OR max(d.synced_at) FILTER (WHERE d.ad_group_id = '') > max(d.synced_at) FILTER (WHERE d.ad_group_id <> '') AS keep_total
+      d.report_date || '|' || d.campaign_id = ANY (coalesce(p_part, '{}'))
+        OR max(coalesce(d.synced_at, '-infinity')) FILTER (WHERE d.ad_group_id = '')
+         > max(coalesce(d.synced_at, '-infinity')) FILTER (WHERE d.ad_group_id <> '') AS keep_total
     FROM public.google_ads_daily d
     WHERE d.org_id = p_org AND d.report_date BETWEEN p_from AND p_to
     GROUP BY d.report_date, d.campaign_id
@@ -130,6 +139,7 @@ $fn$;
 -- whole-campaign row in google_ads_daily with a blank ad group. Never add them.
 -- A blank row still beside ad groups means the ad groups are not all there, so it
 -- stands for them. Between that and the campaign row, the newest delivery stands.
+-- Ad groups alone never outrank a campaign row: one of them may be missing.
 CREATE OR REPLACE FUNCTION public.google_ads_spend_rows(p_org uuid, p_from date, p_to date)
 RETURNS TABLE (
   report_date date, campaign_id text, campaign_name text, impressions numeric, clicks numeric,
@@ -146,7 +156,7 @@ AS $fn$
     FROM public.google_ads_campaigns c
     WHERE c.org_id = p_org AND c.report_date BETWEEN p_from AND p_to
     UNION ALL
-    SELECT 2, d.report_date, d.campaign_id, max(d.campaign_name), sum(d.impressions), sum(d.clicks),
+    SELECT CASE WHEN bool_or(d.has_total) THEN 2 ELSE 3 END, d.report_date, d.campaign_id, max(d.campaign_name), sum(d.impressions), sum(d.clicks),
            sum(d.cost_micros), sum(d.conversions), sum(d.conversion_value), max(d.synced_at)
     FROM (
       SELECT g.*, bool_or(g.ad_group_id = '') OVER (PARTITION BY g.report_date, g.campaign_id) AS has_total
@@ -156,7 +166,7 @@ AS $fn$
     WHERE d.ad_group_id = '' OR NOT d.has_total
     GROUP BY d.report_date, d.campaign_id
   ) x
-  ORDER BY x.report_date, x.campaign_id, x.synced_at DESC NULLS LAST, x.choice
+  ORDER BY x.report_date, x.campaign_id, x.choice = 3, x.synced_at DESC NULLS LAST, x.choice
 $fn$;
 
 CREATE OR REPLACE FUNCTION public.google_ads_report(
@@ -374,7 +384,7 @@ DECLARE
   r text;
 BEGIN
   FOREACH f IN ARRAY ARRAY[
-    'public.google_ads_drop_double_totals(uuid, date, date, boolean)',
+    'public.google_ads_drop_double_totals(uuid, date, date, text[])',
     'public.google_ads_metrics(numeric, numeric, numeric, numeric, numeric)',
     'public.google_ads_spend_rows(uuid, date, date)',
     'public.google_ads_report(uuid, text, date, date, text, text, integer, date)'

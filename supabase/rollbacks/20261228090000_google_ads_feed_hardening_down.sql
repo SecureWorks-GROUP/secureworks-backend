@@ -19,7 +19,7 @@ END $$;
 DROP FUNCTION public.google_ads_report(uuid, text, date, date, text, text, integer, date);
 DROP FUNCTION public.google_ads_spend_rows(uuid, date, date);
 DROP FUNCTION public.google_ads_metrics(numeric, numeric, numeric, numeric, numeric);
-DROP FUNCTION public.google_ads_drop_double_totals(uuid, date, date, boolean);
+DROP FUNCTION public.google_ads_drop_double_totals(uuid, date, date, text[]);
 
 ALTER TABLE public.google_ads_landing_pages
   DROP CONSTRAINT google_ads_landing_pages_campaign_unique,

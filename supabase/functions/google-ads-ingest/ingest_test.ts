@@ -213,10 +213,13 @@ Deno.test("an unrecorded delivery is not a success", async () => {
 Deno.test("days sent are checked for spend held twice", async () => {
   const f = await fixture();
   await send(f, { meta, rows: [row(), row({ date: "2026-12-24" })] });
-  assertEquals(f.calls.find((c: Any) => c.rpc)?.args, { p_org: "00000000-0000-0000-0000-000000000001", p_from: "2026-12-24", p_to: "2026-12-26", p_whole: true });
+  assertEquals(f.calls.find((c: Any) => c.rpc)?.args, { p_org: "00000000-0000-0000-0000-000000000001", p_from: "2026-12-24", p_to: "2026-12-26", p_part: [] });
   const part = await fixture();
   await send(part, { meta, rows: [row(), row({ ad_group_id: "b", cost: "lots" })] });
-  assertEquals(part.calls.find((c: Any) => c.rpc)?.args.p_whole, false, "part of a day never replaces the whole");
+  assertEquals(part.calls.find((c: Any) => c.rpc)?.args.p_part, ["2026-12-26|1"], "part of a day never replaces the whole");
+  const lost = await fixture();
+  const r = await send(lost, { meta, rows: [row(), row({ campaign_id: "" })] });
+  assertEquals([lost.calls.some((c: Any) => c.rpc), r.body.problems], [false, ["double_totals_not_checked"]], "nothing is removed on a guess");
   const bad = await fixture({ google_ads_drop_double_totals: { code: "57014", message: LEAK } });
   assertEquals((await send(bad, { meta, rows: [row()] })).body.problems, ["double_totals_not_checked"]);
 });
@@ -231,7 +234,8 @@ Deno.test("a removed negative goes only when the whole list arrived", async () =
   assertEquals(kept(), ["free", "jobs"]);
   await send(f, { meta: { ...meta, full_snapshot: true }, negatives: [n("free"), {}] }, later);
   assertEquals(kept(), ["free", "jobs"]);
-  assertEquals((await send(f, { meta: { ...meta, full_snapshot: true }, negatives: [] }, later)).body.problems, ["negatives_empty_list_ignored"]);
+  assertEquals((await send(f, { meta: { ...meta, full_snapshot: true }, negatives: [] }, later)).body.notices, ["negatives_empty_list_ignored"]);
+  assertEquals((await send(f, { meta: { ...meta, full_snapshot: true }, rows: [row()], negatives: [] }, later)).status, 200, "no negatives is not a fault");
   assertEquals(kept(), ["free", "jobs"]);
   await send(f, { meta: { ...meta, full_snapshot: true }, negatives: [n("free")] }, later);
   assertEquals(kept(), ["free"]);
@@ -263,7 +267,7 @@ Deno.test("a quiet day is accepted and recorded as empty; a body with nothing it
 
 Deno.test("reading what Google writes", () => {
   assertEquals([figure("1,234.5"), figure("--"), figure(""), figure("abc"), figure(true), figure(" "), figure(",")], [1234.5, null, null, NaN, NaN, NaN, NaN]);
-  assertEquals([share("45.2%"), share(0.452), share("< 10%"), share("--"), share(null), share(0)], [0.452, 0.452, 0.1, null, null, 0]);
+  assertEquals([share("45.2%"), share(45.2), share(0.452), share("< 10%"), share("--"), share(null), share(0)], [0.452, 0.452, 0.452, 0.1, null, null, 0]);
   assertEquals([realDay("2026-12-26"), realDay("2026-02-30"), realDay("26/12/2026")], ["2026-12-26", null, null]);
 });
 
