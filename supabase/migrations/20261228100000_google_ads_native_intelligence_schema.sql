@@ -1,6 +1,7 @@
--- Google Ads intelligence tables. ALREADY APPLIED to production by hand on
--- 26 Dec 2026 under this version and name, so the apply lane skips it there.
--- This file records it for every other database.
+-- Google Ads intelligence tables, as made in production by hand on 26 Dec 2026.
+-- The live ledger holds that run as 20261226100550, which stays reserved: a new
+-- file must be numbered after main's latest. Running this there changes nothing,
+-- because each statement skips what stands. 20261228110000 then tightens access.
 --
 -- One statement of the live version is left out on purpose: the row that seeded
 -- an ingest token's hash. This repository is public. A token is made by the

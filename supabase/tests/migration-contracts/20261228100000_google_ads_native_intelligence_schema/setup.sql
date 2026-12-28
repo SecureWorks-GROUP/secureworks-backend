@@ -1,4 +1,4 @@
--- Contract fixture for 20261226100550: what stood before it. Roles, the
+-- Contract fixture for 20261228100000: what stood before it. Roles, the
 -- signed-in user, and the ads tables of 20250301000003 and 20250302000007 as
 -- those files make them. Test infrastructure, not the production schema.
 DO $roles$

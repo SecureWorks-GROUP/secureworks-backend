@@ -1,5 +1,5 @@
 -- Contract fixture for 20261228110000. Everything it needs was made by the
--- 20261226100550 case. The rows below are the older shapes it must carry over:
+-- 20261228100000 case. The rows below are the older shapes it must carry over:
 -- empty key columns, and the open rights Supabase gives a new table.
 GRANT ALL ON public.google_ads_daily, public.google_ads_campaigns, public.google_ads_search_terms,
   public.google_ads_keywords, public.google_ads_ads, public.google_ads_landing_pages,
