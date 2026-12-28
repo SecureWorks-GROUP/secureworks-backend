@@ -1475,3 +1475,5 @@ google-ads-ingest|supabase/migrations/20261228110000_google_ads_feed_hardening.s
 google-ads-ingest|supabase/migrations/20261228110000_google_ads_feed_hardening.sql|function|google_ads_drop_double_totals
 reporting-api|supabase/migrations/20261228110000_google_ads_feed_hardening.sql|function|google_ads_report
 sheds-enquiry|supabase/migrations/20261228090000_shed_enquiries.sql|table|shed_enquiries
+sheds-enquiry|supabase/migrations/20261228143000_shed_enquiry_target.sql|column|shed_enquiries.ghl_is_repeat
+sheds-enquiry|supabase/migrations/20261228143000_shed_enquiry_target.sql|function|remember_shed_enquiry_target

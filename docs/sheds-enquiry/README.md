@@ -1,11 +1,11 @@
 # Sheds website enquiries
 
-Status: **draft. Nothing is deployed, applied or switched on.**
+Saving enquiries and forwarding them to MaxLead have separate switches. Deploying the retry fix leaves both switches and the MaxLead workflows unchanged.
 
 The Sheds site's form posts to the `sheds-enquiry` edge function. The enquiry is
 saved in Supabase (`shed_enquiries`) first; only then is the customer told yes.
 MaxLead is told afterwards and retried for about 6 hours if it does not answer.
-After that the row reads `needs_attention` and someone enters it by hand.
+After that the row reads `needs_attention`. Check the original opportunity and note before entering anything by hand.
 
 It is kept apart from fencing and patios. It does not use `ghl-webhook`, which
 would file a shed as a patio job and can overwrite an existing customer's job.
@@ -43,12 +43,33 @@ and `attribution` (`gclid`, `gbraid`, `wbraid`, `utm_source`, `utm_medium`,
   all ten website labels to MaxLead opportunity fields. The site supplies a combined
   build address and dimensions in metres without unit suffixes. Extra design notes
   and other unmapped values go in the contact note with the name, phone and email.
-- Assigning Henry and emailing him stays in Shaun's MaxLead workflow. Its trigger
-  should be an opportunity created in the Sheds pipeline.
-- If the customer already has an open Sheds opportunity, a second enquiry adds a
-  note instead of a second opportunity, so that trigger does not fire again. Check
-  whether MaxLead can also alert Henry on that note.
+- The New Lead workflow assigns the Sheds opportunity to Emeka Henry and
+  emails him when the opportunity is created in New Lead.
+- A separate submission for an open Sheds opportunity adds a full note. The
+  repeat workflow emails Henry only when a note contains both
+  `Sheds website enquiry` and `Shed Build Address:`. Keep both workflows in
+  draft until the coordinated launch test.
 - Uses the `GHL_API_TOKEN` and `GHL_LOCATION_ID` secrets already in Supabase.
+
+### Retrying one submission
+
+The service records `ghl_is_repeat` on the saved enquiry before either MaxLead
+write can trigger an alert. A new opportunity gets its ID recorded before the
+note is posted. Its first note and any repair note use a separate heading.
+A second submission with identical details has a different saved enquiry ID.
+
+Each note has a `[Sheds-<enquiry ID>]` reference. When retrying a note, the
+worker checks [MaxLead contact notes](https://marketplace.gohighlevel.com/docs/ghl/contacts/get-all-notes/index.html)
+for that exact reference first. Verify the integration can read notes
+(`contacts.readonly`) during the supervised test. This contact endpoint is
+deprecated by HighLevel. An unavailable or unreadable response leaves the
+delivery pending for another attempt. Check the reference in MaxLead before
+manually replaying any `needs_attention` row. A partial delivery from before
+this change with an ID but no recorded decision uses a non-alerting repair note.
+
+Apply the `20261228143000` migration before deploying this function. To roll
+back, pause MaxLead delivery first, restore the previous function, then run
+the matching rollback. Check pending rows before resuming.
 
 ## Handoff, in order
 
@@ -65,7 +86,7 @@ and `attribution` (`gclid`, `gbraid`, `wbraid`, `utm_source`, `utm_medium`,
 5. Turn on saving, then test from the `pages.dev` preview:
    `UPDATE public.feature_flags SET enabled = true, updated_at = now() WHERE flag_name = 'sheds_enquiry_v1';`
 6. In MaxLead, check no existing "contact created" automation sends shed
-   customers a fencing or patio message. Publish the Sheds workflow, then turn on
+   customers a fencing or patio message. When approved, publish both Sheds workflows, then turn on
    `sheds_enquiry_maxlead_v1` the same way. Enquiries saved since step 5 are sent
    then, so delete test rows first.
 7. Run the checks below, then add `sheds.secureworksgroup.app` to the Pages project.
@@ -73,7 +94,9 @@ and `attribution` (`gclid`, `gbraid`, `wbraid`, `utm_source`, `utm_medium`,
 ## Launch checks
 
 - [ ] A test enquiry reaches `shed_enquiries`, then the Sheds pipeline, and Henry gets one email with the address and design.
-- [ ] Sending the same enquiry twice makes one row and one opportunity.
+- [ ] Resending the same submission ID makes one row, one opportunity and one alert.
+- [ ] A separate submission with the same details keeps the open opportunity and sends one repeat alert.
+- [ ] A failed first note can be repaired without a repeat alert. A lost reply to a successful note write does not add another copy.
 - [ ] An existing fencing or patio customer enquires: their contact and job are unchanged.
 - [ ] A bad phone number shows a message by the field; nothing is saved.
 - [ ] Arriving with `?gclid=test&gbraid=test`, then changing page, still records both.
@@ -90,3 +113,4 @@ Watch: `SELECT id, created_at, delivery_status, delivery_attempts, delivery_erro
 
 - `deno test --allow-read supabase/functions/sheds-enquiry/sheds_enquiry_test.ts`
 - `supabase/tests/migration-contracts/20261228090000_shed_enquiries/` (contract and rollback)
+- `supabase/tests/migration-contracts/20261228143000_shed_enquiry_target/` (retry, permissions and rollback)
