@@ -1,4 +1,4 @@
--- Rollback for 20261228090000_google_ads_feed_hardening.sql.
+-- Rollback for 20261228110000_google_ads_feed_hardening.sql.
 -- Deploy the previous google-ads-ingest and reporting-api with it: the new ones
 -- need what this removes.
 --
