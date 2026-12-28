@@ -324,6 +324,8 @@ export function readRows(
       if (!(e instanceof BadRow)) throw e;
       rejected++;
       const r = (item && typeof item === "object" ? item : {}) as Row;
+      // A whole-campaign row refused leaves no ad group missing.
+      if ("campaign_id" in r && text(r.ad_group_id) === null) continue;
       const d = realDay(r.date ?? r.report_date);
       refused.push(d && d <= today && r.campaign_id ? `${d}|${String(r.campaign_id).trim()}` : null);
     }
@@ -538,7 +540,7 @@ async function receive(
       if (error) {
         out.errors += chunk.length;
         if (name === "ad_groups") {
-          part.push(...rows.slice(i, i + CHUNK).map((r) => `${r.report_date}|${r.campaign_id}`));
+          part.push(...rows.slice(i, i + CHUNK).filter((r) => r.ad_group_id).map((r) => `${r.report_date}|${r.campaign_id}`));
         }
         out.code = errorCode(error);
         log(`google_ads_ingest save_failed table=${spec.table} code=${out.code}`);

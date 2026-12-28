@@ -74,6 +74,7 @@ SELECT pg_temp.is((SELECT j::text LIKE '%SECRETERRORTEXT%' OR j::text LIKE '%111
 SELECT pg_temp.is((SELECT (j->'totals'->'recent_deliveries'->0->>'rows_saved') || '|' || (j->'totals'->'recent_deliveries'->0->>'rows_failed') || '|' || (j->'last_delivery'->>'account_ending') FROM h), '5|2|3333', 'feed health counts');
 SELECT pg_temp.is((SELECT public.google_ads_report('ad500000-0000-4000-8000-000000000003', 'spend', '2026-12-18', '2026-12-21')->>'summary' LIKE 'No Google Ads data%not the same as no spend.'), true, 'nothing received is said');
 
+SELECT pg_temp.is((SELECT string_agg(trim_scale(search_impression_share) || '|' || coalesce(trim_scale(search_rank_lost_impression_share)::text, '-'), ',' ORDER BY report_date) FROM public.google_ads_campaigns WHERE org_id = 'ad500000-0000-4000-8000-00000000000a'), '0.452|0.008,0.452|-', 'old shares kept as a part of 1');
 -- Nothing held is unknown, never $0.
 SELECT pg_temp.is((SELECT public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-11-01', '2026-11-05')->'totals'->'spend'), 'null'::jsonb, 'an empty period has no spend figure');
 SELECT pg_temp.is((SELECT public.google_ads_report('ad500000-0000-4000-8000-000000000001', 'spend', '2026-12-18', '2026-12-20', p_campaign_id => '404')->'totals'->'spend'), 'null'::jsonb, 'an unknown campaign has no spend figure');

@@ -217,6 +217,9 @@ Deno.test("days sent are checked for spend held twice", async () => {
   const part = await fixture();
   await send(part, { meta, rows: [row(), row({ ad_group_id: "b", cost: "lots" })] });
   assertEquals(part.calls.find((c: Any) => c.rpc)?.args.p_part, ["2026-12-26|1"], "part of a day never replaces the whole");
+  const total = await fixture();
+  await send(total, { meta, rows: [row(), row({ ad_group_id: "", cost: "lots" })] });
+  assertEquals(total.calls.find((c: Any) => c.rpc)?.args.p_part, [], "a refused whole-campaign row leaves complete ad groups alone");
   const lost = await fixture();
   const r = await send(lost, { meta, rows: [row(), row({ campaign_id: "" })] });
   assertEquals([lost.calls.some((c: Any) => c.rpc), r.body.problems], [false, ["double_totals_not_checked"]], "nothing is removed on a guess");

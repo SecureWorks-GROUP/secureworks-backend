@@ -32,10 +32,11 @@ WHERE (a.org_id, a.report_date, a.campaign_id, a.ad_group_id, a.keyword_text, co
     = (b.org_id, b.report_date, b.campaign_id, b.ad_group_id, b.keyword_text, coalesce(b.match_type, ''))
   AND (coalesce(a.synced_at, '-infinity'), a.id) < (coalesce(b.synced_at, '-infinity'), b.id);
 -- The older receiver kept a share of 45.2% as 45.2. It is now kept as 0.452.
+-- One above 1 says the whole row was written that way.
 UPDATE public.google_ads_campaigns SET
-  search_impression_share = CASE WHEN search_impression_share > 1 THEN search_impression_share / 100 ELSE search_impression_share END,
-  search_budget_lost_impression_share = CASE WHEN search_budget_lost_impression_share > 1 THEN search_budget_lost_impression_share / 100 ELSE search_budget_lost_impression_share END,
-  search_rank_lost_impression_share = CASE WHEN search_rank_lost_impression_share > 1 THEN search_rank_lost_impression_share / 100 ELSE search_rank_lost_impression_share END
+  search_impression_share = search_impression_share / 100,
+  search_budget_lost_impression_share = search_budget_lost_impression_share / 100,
+  search_rank_lost_impression_share = search_rank_lost_impression_share / 100
 WHERE greatest(search_impression_share, search_budget_lost_impression_share, search_rank_lost_impression_share) > 1;
 UPDATE public.google_ads_daily SET ad_group_id = '' WHERE ad_group_id IS NULL;
 ALTER TABLE public.google_ads_daily
