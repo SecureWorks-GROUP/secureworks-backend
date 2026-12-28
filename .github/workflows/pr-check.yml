@@ -425,6 +425,12 @@ jobs:
           deno test --no-check --allow-env --allow-read \
             supabase/functions/send-quote/customer_model_test.ts
 
+      # The Sheds website enquiry form: saved before MaxLead is told, one
+      # opportunity per enquiry, never a job. Postgres half: the 20261228090000
+      # migration contract.
+      - name: Test the Sheds website enquiry endpoint
+        run: deno test --allow-read supabase/functions/sheds-enquiry/sheds_enquiry_test.ts
+
       # The owner approves the price (with the exact quote PDFs it covers) and
       # the work order before either counts (20261109040000). The Quick Quote
       # file runs the real handler to the provider with every I/O faked.
