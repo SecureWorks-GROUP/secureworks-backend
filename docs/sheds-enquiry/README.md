@@ -39,9 +39,10 @@ and `attribution` (`gclid`, `gbraid`, `wbraid`, `utm_source`, `utm_medium`,
 ## MaxLead
 
 - Pipeline `FxWcoezvuTYHgqzHLcLq` (Sheds), stage New Lead.
-- `maxlead_fields.ts` maps values to Shaun's 10 custom fields and is **empty until
-  he supplies their ids**. They must be opportunity fields. Anything unmapped goes
-  in a note on the contact, along with the name, phone and email.
+- [The field map](../../supabase/functions/sheds-enquiry/maxlead_fields.ts) matches
+  all ten website labels to MaxLead opportunity fields. The site supplies a combined
+  build address and dimensions in metres without unit suffixes. Extra design notes
+  and other unmapped values go in the contact note with the name, phone and email.
 - Assigning Henry and emailing him stays in Shaun's MaxLead workflow. Its trigger
   should be an opportunity created in the Sheds pipeline.
 - If the customer already has an open Sheds opportunity, a second enquiry adds a

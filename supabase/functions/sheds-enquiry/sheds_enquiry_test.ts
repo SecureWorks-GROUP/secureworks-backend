@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { type Deps, handleShedsEnquiry, LAUNCH_ORIGIN } from "./handler.ts";
 import { australianPhone, readEnquiry } from "./enquiry.ts";
 import { SHEDS_NEW_LEAD_STAGE_ID, SHEDS_PIPELINE_ID } from "./maxlead.ts";
+import { MAXLEAD_FIELDS } from "./maxlead_fields.ts";
 
 const FORM = {
   submission_id: "3f0c1a52-7f0e-4c57-9f3e-0d1d5d3b8a11",
@@ -122,6 +123,37 @@ Deno.test("a good enquiry is saved, answered, then put in the Sheds pipeline", a
   assert.deepEqual(s.finish(), {
     p_id: "row1", p_attempt: 1, p_contact_id: "contact1", p_opportunity_id: "opp1", p_error: null,
   });
+});
+
+Deno.test("the website's ten Sheds fields go on the opportunity and extra notes stay on the contact", async () => {
+  const design = {
+    "Shed Design": "Double garage (garage-double)",
+    "Shed Concept Reference": "Two-bay garage (double)",
+    "Shed Roof Type": "Skillion",
+    "Shed Sheeting": "Tray",
+    "Shed Width (m)": 6,
+    "Shed Depth (m)": 9,
+    "Shed Wall Height (m)": 2.7,
+    "Shed Colours": "Walls in Monument · Roof in Surfmist",
+    "Shed Build Address": "1 Test Street, Joondalup",
+    "Shed Design Notes": "Extra door",
+  };
+  assert.equal(MAXLEAD_FIELDS.size, 10);
+  assert.equal(new Set(MAXLEAD_FIELDS.values()).size, 10);
+  const s = setup({}, { fields: [...MAXLEAD_FIELDS] });
+  await handleShedsEnquiry(post({
+    ...FORM, design: { ...design, "Shed Design Notes 2": "More details" },
+  }), s.deps);
+  await s.settle();
+  const [opp] = s.made("/opportunities/");
+  assert.deepEqual(opp.body!.customFields, Object.entries(design).map(([label, value]) => ({
+    id: MAXLEAD_FIELDS.get(label.toLowerCase()),
+    field_value: String(value),
+  })));
+  const note = String(s.made("/contacts/contact1/notes")[0].body!.body);
+  assert.match(note, /Shed Design Notes 2: More details/);
+  assert.doesNotMatch(note, /Shed Design Notes:|Shed Roof Type:/);
+  assert.equal(s.finish()!.p_error, null);
 });
 
 Deno.test("only the enquiry functions are ever called: no job is touched", async () => {
