@@ -972,6 +972,7 @@ import { confirmJobWorkOrderLabour, listJobWorkOrderLabourConfirm } from './job_
 import { loadWorkOrderClaimCheck, withClaimWarnings } from './work_order_claim_check.ts'
 import {
   CREW_INVOICE_LINE_OFFICE_REVIEW_FLAG,
+  canApproveOwnShare,
   crewWorkOrderCreateRefusal,
   filledApprovedJobWorkOrder,
   hideRetiredCrewWorkOrder,
@@ -12755,20 +12756,27 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
         const tilJobId = url.searchParams.get('job_id')
         if (!tilJobId) throw new ApiError('job_id required', 400)
 
+        const viewer = officeJobWorkOrderActor(authMode, authUser)
         const { data: tilData, error: tilErr } = await client.from('trade_invoice_lines')
-          .select('*, trade_invoices!inner(status, week_start, user_id, user:user_id(name))')
+          .select('*, trade_invoices!inner(id, status, week_start, user_id, user:user_id(name), org_id, submitted_at, invoice_kind, has_manual_overrides, xero_bill_id, xero_pushed_at, pay_run_id)')
           .eq('job_id', tilJobId)
           .order('created_at', { ascending: false })
 
         if (tilErr) throw new Error(tilErr.message)
 
         // Enrich with trade name and week label
-        const enrichedLines = (tilData || []).map((line: any) => ({
-          ...line,
-          trade_name: line.trade_invoices?.user?.name || 'Unknown',
-          week_label: line.trade_invoices?.week_start ? new Date(line.trade_invoices.week_start).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }) : '',
-          review_state: reviewStateFromOfficeStatus(line.office_review_status),
-        }))
+        const enrichedLines = (tilData || []).map((line: any) => {
+          const inv = Array.isArray(line.trade_invoices) ? line.trade_invoices[0] : line.trade_invoices
+          return {
+            ...line,
+            // Keep private eligibility inputs out of the list response.
+            trade_invoices: inv && { status: inv.status, week_start: inv.week_start, user_id: inv.user_id, user: inv.user },
+            ...(canApproveOwnShare(viewer, line, inv) ? { can_approve_own_share: true } : {}),
+            trade_name: inv?.user?.name || 'Unknown',
+            week_label: inv?.week_start ? new Date(inv.week_start).toLocaleDateString('en-AU', { day: 'numeric', month: 'short' }) : '',
+            review_state: reviewStateFromOfficeStatus(line.office_review_status),
+          }
+        })
 
         // V16: office-only warning on a line claiming "Work order $X" when the
         // job's live labour differs from the largest claim or 2+ leads claimed.
@@ -21076,9 +21084,11 @@ function officeJobWorkOrderActor(
   staff: boolean
   userId: string | null
   orgId: string | null
+  jwtRole: string | null
 } {
   return {
     staff: _opsApiCallerIsStaffOperator(authMode, authUser),
+    jwtRole: authMode === 'jwt' ? authUser?.role || null : null,
     userId: authMode === 'jwt' ? authUser?.id || null : null,
     orgId: authMode === 'jwt' ? authUser?.orgId || null : null,
   }
