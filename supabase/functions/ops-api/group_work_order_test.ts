@@ -52,6 +52,7 @@ import {
   joinGroupWorkOrder,
   ensureGroupParticipant,
   enrollClockGroupParticipant,
+  markGroupDidNotWork,
   nameGroupWorkOrderCrew,
   moneyToCents,
   PARTICIPANT_SHARE_KEYS,
@@ -2337,6 +2338,7 @@ Deno.test("ops-api wires the share, the fence, and the trade and public doors", 
       "create_group_work_order",
       "join_group_work_order",
       "sign_group_work_order",
+      "group_did_not_work",
       "submit_group_work_order_hours",
       "delete_group_work_order_hours",
       "group_work_order_my_share",
@@ -3957,4 +3959,34 @@ Deno.test("syncClockOffToGroupWorkOrder auto-fills open group hours and skips fr
   assertEquals(frozen, { synced: false });
   const notSaved = db.rows("group_work_order_time_entries").find((r) => r.work_date === "2026-11-29");
   assertEquals(notSaved, undefined);
+});
+
+Deno.test("did not work: confirmed self only, no claim switch or target user", async () => {
+  const db = new Memory();
+  seedSplit(db, "open");
+  const body = { group_id: GROUP, confirmed: true };
+  const client = db.client();
+  const calls: unknown[] = [];
+  const fake = { ...client, rpc(name: string, params: unknown) {
+    calls.push([name, params]);
+    return { data: { ok: true, group_id: GROUP }, error: null };
+  } };
+  for (const invalid of [{ group_id: GROUP }, { ...body, user_id: USER_B }, { ...body, confirmed: false }]) {
+    const error = await markGroupDidNotWork(fake, trade(USER_A), invalid).catch(e => e);
+    assertEquals(error.code, "group_declaration_required");
+  }
+  const foreign = await markGroupDidNotWork(fake, { ...trade(USER_A), orgId: "other" }, body).catch(e => e);
+  assertEquals(foreign.status, 404);
+  assertEquals(calls, []);
+  await markGroupDidNotWork(fake, trade(USER_A), body);
+  assertEquals(calls, [["group_did_not_work", { p_group_id: GROUP, p_actor: USER_A }]]);
+  db.rows("job_assignments").push({ job_id: JOB, user_id: USER_C, status: "scheduled" });
+  db.rows("group_work_order_crew_removals").push({
+    group_id: GROUP, job_id: JOB, user_id: USER_C, removed_by: USER_C, restored_at: null,
+  });
+  const page = await readTradeGroupWorkOrder(client, trade(USER_C), { job_id: JOB });
+  assertEquals(page.discovery?.reason, "did_not_work");
+  const mine = await readMyGroupWorkOrders(client, trade(USER_C));
+  assertEquals(mine.groups[0].discovery?.reason, "did_not_work");
+  assertEquals(mine.groups[0].my_share, null);
 });

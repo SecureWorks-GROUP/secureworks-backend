@@ -1066,7 +1066,7 @@ import {
   readInvoicePayableRoutes,
   type InvoicePayableRoute,
   type GroupCaller,
-  enrollClockGroupParticipant, nameGroupWorkOrderCrew, leaveGroupClaim, searchTradesForClaim,
+  enrollClockGroupParticipant, nameGroupWorkOrderCrew, leaveGroupClaim, markGroupDidNotWork, searchTradesForClaim,
   perthToday,
 } from './group_work_order.ts'
 import { confirmGroupWorkOrderHours, decideGroupSplit } from './group_claim.ts'
@@ -5548,6 +5548,7 @@ const OPS_API_PROFILE_SCOPED_JWT_ACTIONS = new Set([
   'join_group_work_order',
   'name_group_work_order_crew',
   'leave_group_claim',
+  'group_did_not_work',
   'search_trades_for_claim',
   'sign_group_work_order',
   'submit_group_work_order_hours',
@@ -14382,6 +14383,7 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       case 'join_group_work_order':
       case 'name_group_work_order_crew':
       case 'leave_group_claim':
+      case 'group_did_not_work':
       case 'search_trades_for_claim':
       case 'sign_group_work_order':
       case 'submit_group_work_order_hours':
@@ -14700,6 +14702,7 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
           case 'join_group_work_order':
           case 'name_group_work_order_crew':
           case 'leave_group_claim':
+          case 'group_did_not_work':
           case 'search_trades_for_claim':
           case 'sign_group_work_order':
           case 'submit_group_work_order_hours':
@@ -14726,6 +14729,11 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
             if (action === 'search_trades_for_claim') {
               if (req.method !== 'GET') return json({ error: 'GET required' }, 405)
               return await groupWorkOrderJson(searchTradesForClaim(client, groupCaller, url.searchParams.get('q') || ''))
+            }
+            if (action === 'group_did_not_work') {
+              if (req.method !== 'POST') return json({ error: 'POST required' }, 405)
+              if (authMode !== 'jwt' || authUser?.id !== tradeUser.id) return json({ error: 'Sign in as yourself.' }, 403)
+              return await groupWorkOrderJson(markGroupDidNotWork(client, groupCaller, groupPayload))
             }
             if (action === 'name_group_work_order_crew' || action === 'leave_group_claim') {
               if (req.method !== 'POST') return json({ error: 'POST required' }, 405)
