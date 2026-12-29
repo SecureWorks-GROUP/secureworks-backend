@@ -14,6 +14,7 @@ import {
 } from "./job_work_orders.ts";
 import {
   CREW_INVOICE_LINE_OFFICE_REVIEW_FLAG,
+  canApproveOwnShare,
   decideOfficeQueue,
   decideOfficeWrite,
   officeReviewLineIsHeld,
@@ -49,6 +50,8 @@ export interface OfficeActor {
   orgId?: string | null;
   /** True when the ops agent's server key acts for the named office person. */
   viaAgent?: boolean;
+  /** Profile role supplied only by the verified browser session. */
+  jwtRole?: string | null;
 }
 
 const OFFICE_ROLES = new Set(["admin", "owner", "ops_manager"]);
@@ -124,6 +127,7 @@ async function assertOfficeWrite(
   action: OfficeWriteAction,
   lineAlreadyHeld = false,
   invoiceSubmitterId: string | null = null,
+  ownShareApproval = false,
 ): Promise<void> {
   const [officeFlagOn, reviewFlagOn, lists, approveAuthority] = await Promise.all([
     readFlag(client, JOB_WORK_ORDER_OFFICE_FILL_FLAG),
@@ -145,6 +149,7 @@ async function assertOfficeWrite(
     backupIds: lists.backupIds,
     lineAlreadyHeld,
     invoiceSubmitterId,
+    ownShareApproval,
     approveAuthority,
   });
   if (!decision.ok) {
@@ -394,7 +399,7 @@ export async function reviewCrewInvoiceLine(
     note = [note, OFFICE_AGENT_NOTE_MARK].filter(Boolean).join(" ").slice(0, 2000);
   }
   const { data: line, error: readErr } = await client.from("trade_invoice_lines")
-    .select("id, trade_invoice_id, office_review_status, trade_invoices:trade_invoice_id(id, status, user_id, xero_bill_id, query_note, pay_run_id)")
+    .select("id, trade_invoice_id, office_review_status, job_id, group_share_id, line_type, hold_reason, override_amount, flag_type, line_total_ex, trade_invoices:trade_invoice_id(id, status, user_id, org_id, submitted_at, week_start, invoice_kind, has_manual_overrides, xero_bill_id, xero_pushed_at, query_note, pay_run_id)")
     .eq("id", lineId)
     .maybeSingle();
   if (readErr) {
@@ -405,12 +410,27 @@ export async function reviewCrewInvoiceLine(
   }
   const invoiceEmbed = line.trade_invoices;
   const invoice = (Array.isArray(invoiceEmbed) ? invoiceEmbed[0] : invoiceEmbed) || {};
+  // The button indicates intent only. Recheck every fact on the server,
+  // even when the list was read immediately before this request.
+  const ownShareApproval = body?.approve_own_share === true;
+  if (ownShareApproval) {
+    if (decision !== "approved" || !canApproveOwnShare(actor, line, invoice)) {
+      throw new JobWorkOrderOfficeError(403, "self_approval_forbidden", "This share is not available for self-approval.");
+    }
+    const { data: ownLines, error: ownReadErr } = await client.from("trade_invoice_lines")
+      .select("id").eq("trade_invoice_id", invoice.id).limit(2);
+    if (ownReadErr || ownLines?.length !== 1 || ownLines[0].id !== lineId) {
+      throw new JobWorkOrderOfficeError(409, "share_changed", "The invoice needs an office review.");
+    }
+    note = "Approved by the payee. Final review in Xero.";
+  }
   await assertOfficeWrite(
     client,
     actor,
     "review",
     officeReviewLineIsHeld(line.office_review_status),
     invoice.user_id ?? null,
+    ownShareApproval,
   );
   if (invoice.xero_bill_id) {
     throw new JobWorkOrderOfficeError(
@@ -424,18 +444,29 @@ export async function reviewCrewInvoiceLine(
   if (runHold) {
     throw new JobWorkOrderOfficeError(runHold.status, runHold.code, runHold.message);
   }
-  const { data: updated, error: updErr } = await client.from("trade_invoice_lines")
+  let write = client.from("trade_invoice_lines")
     .update({
       office_review_status: decision,
       office_reviewed_by: actor.userId,
       office_reviewed_at: new Date().toISOString(),
       office_review_note: note || null,
     })
-    .eq("id", lineId)
+    .eq("id", lineId);
+  if (ownShareApproval) {
+    // A concurrent office decision, edit or second tap must not be overwritten.
+    write = write.eq("trade_invoice_id", invoice.id).eq("office_review_status", "awaiting")
+      .eq("group_share_id", line.group_share_id).eq("job_id", line.job_id)
+      .eq("line_type", "group share").eq("line_total_ex", line.line_total_ex)
+      .is("hold_reason", null).is("override_amount", null).is("flag_type", null);
+  }
+  const { data: updated, error: updErr } = await write
     .select("id, trade_invoice_id, office_review_status, office_reviewed_at")
     .maybeSingle();
   if (updErr) {
     throw new JobWorkOrderOfficeError(503, "line_review_failed", "The line review could not be saved.");
+  }
+  if (!updated && ownShareApproval) {
+    throw new JobWorkOrderOfficeError(409, "share_changed", "This share changed. Reopen the job to check its status.");
   }
   if (!updated) {
     throw new JobWorkOrderOfficeError(404, "line_not_found", "Invoice line not found.");
@@ -451,6 +482,11 @@ export async function reviewCrewInvoiceLine(
     );
   }
   const rows = siblings || [];
+  // Submitted group shares have a dedicated invoice. Never let this
+  // exception release or reject a mixed bill or an incomplete read.
+  if (ownShareApproval && (rows.length !== 1 || rows[0].office_review_status !== "approved")) {
+    throw new JobWorkOrderOfficeError(409, "share_changed", "The invoice changed. Ask the office to check it before release.");
+  }
   let invoiceStatus = invoice.status || null;
   let released = false;
   let returnedToTrade = false;
@@ -479,12 +515,18 @@ export async function reviewCrewInvoiceLine(
       returnedToTrade = true;
     }
   } else if (!xeroSyncRefusal(rows) && invoice.status === "pending_acknowledgment") {
-    const { data: moved, error: statusErr } = await client.from("trade_invoices")
+    let approve = client.from("trade_invoices")
       .update({ status: "approved" })
       .eq("id", line.trade_invoice_id)
       .eq("status", "pending_acknowledgment")
       .is("xero_bill_id", null)
-      .is("pay_run_id", null)
+      .is("pay_run_id", null);
+    if (ownShareApproval) {
+      approve = approve.eq("user_id", invoice.user_id).eq("org_id", invoice.org_id)
+        .eq("invoice_kind", "standard").eq("has_manual_overrides", false)
+        .eq("submitted_at", invoice.submitted_at).is("week_start", null).is("xero_pushed_at", null);
+    }
+    const { data: moved, error: statusErr } = await approve
       .select("id, status")
       .maybeSingle();
     if (statusErr) {
@@ -493,6 +535,9 @@ export async function reviewCrewInvoiceLine(
         "invoice_status_failed",
         "The line was reviewed, but the invoice status could not be updated.",
       );
+    }
+    if (ownShareApproval && !moved?.status) {
+      throw new JobWorkOrderOfficeError(409, "share_changed", "The invoice changed. Ask the office to check it before release.");
     }
     if (moved?.status) {
       invoiceStatus = moved.status;

@@ -173,11 +173,22 @@ is 409 `invoice_already_in_xero`. Turning the review flag off later does
 not clear a line that is already awaiting, queried or rejected, and does
 not release it.
 
-DEFAULT, pending Marnin: the person who submitted the invoice
+By default, the person who submitted the invoice
 (`trade_invoices.user_id`) cannot approve, query or reject its crew lines.
 That includes a line already held after the review switch is turned off.
 The refusal is 403 `self_approval_forbidden`. A null submitter does not
 block. Another office reviewer still can.
+
+Owner exception, 29 December 2026. Henry's signed-in ops manager account
+can approve his own awaiting group share on a submitted, standalone
+standard invoice. Only the server matches the account and company.
+The list returns `can_approve_own_share: true` when eligible. The button
+requests `approve_own_share: true` with `decision: approve`. The write
+rechecks stored facts, records the payee and time, and marks the note.
+It never permits self-query, self-rejection, delegated access, weekly
+pay runs, overrides or lifting a hold. Normal crew release checks still
+apply. Bills go to Xero as drafts for final review. Revert the backend
+exception to withdraw permission, even for cached clients.
 
 ## What the trade list returns
 
@@ -317,9 +328,8 @@ Marnin okays each of these. None of them is this pull request.
    last approval pushes. A rejected line returns the invoice as
    `ops-reject`. Any office staff can review lines. DEFAULT, owner to
    confirm: the reviewer is any office role, the last approval pushes, and
-   a rejection returns the invoice. DEFAULT, pending Marnin: the person
-   who submitted the invoice cannot review its crew lines (403
-   `self_approval_forbidden`). The trade-app toast that says a held
+   a rejection returns the invoice. The payee refusal and the single
+   group share exception are described in Office review before Xero. The trade-app toast that says a held
    invoice was submitted to Xero needs a UX change before this switch is
    turned on.
 4. Turn `job_work_order_all_types_v1` and

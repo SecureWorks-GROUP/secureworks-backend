@@ -392,6 +392,29 @@ export function namedWorkOrderApprover(
   return opts.officeFlagOn && opts.backupIds.includes(userId);
 }
 
+// Owner decision, 29 Dec 2026. Henry may approve his own submitted group
+// share in the app. Final bill approval remains in Xero. No other staff,
+// delegated server calls, pay runs or other kinds of invoice are included.
+export const HENRY_SHARE_APPROVER_ID = "c9a84f70-6d43-43f2-8a5b-3ec6ba9ade8b";
+
+export function canApproveOwnShare(
+  actor: { staff: boolean; userId: string | null; orgId?: string | null; jwtRole?: string | null; viaAgent?: boolean },
+  line: Record<string, unknown>,
+  invoice: Record<string, unknown> | null,
+): boolean {
+  return actor.staff && !actor.viaAgent && actor.jwtRole === "ops_manager" &&
+    actor.userId === HENRY_SHARE_APPROVER_ID &&
+    actor.orgId === "00000000-0000-0000-0000-000000000001" &&
+    invoice?.org_id === actor.orgId && invoice.user_id === actor.userId &&
+    !!invoice.id && invoice.id === line.trade_invoice_id &&
+    invoice.invoice_kind === "standard" && invoice.status === "pending_acknowledgment" &&
+    !!invoice.submitted_at && invoice.week_start === null && invoice.has_manual_overrides === false &&
+    invoice.xero_bill_id === null && invoice.xero_pushed_at === null && invoice.pay_run_id === null &&
+    !!line.job_id && !!line.group_share_id && line.line_type === "group share" &&
+    line.office_review_status === "awaiting" && line.hold_reason === null &&
+    line.override_amount === null && line.flag_type === null && Number(line.line_total_ex) > 0;
+}
+
 export type OfficeWriteAction = "fill" | "approve" | "review";
 
 export type OfficeWriteDecision =
@@ -418,9 +441,8 @@ export function officeReviewLineIsHeld(
  * stick those lines or release them. A null stamp while the switch is off
  * is still refused. A server key with no user id is not a reviewer.
  *
- * DEFAULT, pending Marnin: the person who submitted the invoice cannot
- * review its crew lines, including a line already held after the switch
- * is turned off. A null submitter does not block.
+ * The payee cannot review their own lines except for the explicit
+ * canApproveOwnShare decision. A null submitter does not block.
  */
 export function decideOfficeWrite(input: {
   staff: boolean;
@@ -432,6 +454,8 @@ export function decideOfficeWrite(input: {
   backupIds: readonly string[];
   lineAlreadyHeld?: boolean;
   invoiceSubmitterId?: string | null;
+  /** Computed by the server from the verified actor and stored rows only. */
+  ownShareApproval?: boolean;
   /** For approve: the database's owner_approval_authority answer for this
    *  user (owner, approver_list, backup_approver_list or null). When given it
    *  decides who approves, so the owner listed only as owner is let in. */
@@ -454,7 +478,8 @@ export function decideOfficeWrite(input: {
         error: "Line review needs an office session.",
       };
     }
-    if (input.invoiceSubmitterId && input.userId === input.invoiceSubmitterId) {
+    if (input.invoiceSubmitterId && input.userId === input.invoiceSubmitterId &&
+      !(input.userId === HENRY_SHARE_APPROVER_ID && input.ownShareApproval === true && input.lineAlreadyHeld)) {
       return {
         ok: false,
         status: 403,
