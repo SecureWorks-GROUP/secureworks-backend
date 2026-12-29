@@ -17,12 +17,28 @@ Working reference: [`form-example.html`](form-example.html).
 
 | Field | Name | Required |
 |---|---|---|
-| Name | `name` | yes |
+| First name | `first_name` | yes |
+| Last name | `last_name` | yes |
 | Phone (Australian) | `phone` | yes |
 | Email | `email` | no, checked if given |
 | Street address | `street_address` | yes |
 | Suburb | `suburb` | yes |
 | Hidden box, must stay empty | `leave_blank` | - |
+
+Enter up to 90 characters per part and 120 including the separating space.
+The endpoint rejects blank names and old full-name-only submissions with a
+field-specific 422. The database keeps both names and builds `name` for the
+opportunity title and note. A new MaxLead contact gets `firstName` and
+`lastName` directly, including multiple words, on initial delivery or retry.
+Existing contacts are never renamed. Historical enquiries retain their original
+display name without an inferred surname.
+
+Apply `20261229090000_shed_enquiry_names` before deploying the matching
+function, then roll out the two-name website. Check a new and repeat enquiry
+with both workflows in draft. The migration leaves both delivery switches
+unchanged. If a rollback is necessary, coordinate the previous website and
+function with the matching down migration. It restores the old save contract
+and retains both columns if any split names have already been saved.
 
 Sent with it, not asked: `submission_id` (one UUID per enquiry, reused on a
 resend), `design` (what was picked in the 3D builder, label to value, up to 40)
@@ -114,3 +130,4 @@ Watch: `SELECT id, created_at, delivery_status, delivery_attempts, delivery_erro
 - `deno test --allow-read supabase/functions/sheds-enquiry/sheds_enquiry_test.ts`
 - `supabase/tests/migration-contracts/20261228090000_shed_enquiries/` (contract and rollback)
 - `supabase/tests/migration-contracts/20261228143000_shed_enquiry_target/` (retry, permissions and rollback)
+- `supabase/tests/migration-contracts/20261229090000_shed_enquiry_names/` (name validation, save, retry and rollback)

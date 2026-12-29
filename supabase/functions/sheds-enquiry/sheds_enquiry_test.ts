@@ -8,7 +8,8 @@ import { MAXLEAD_FIELDS } from "./maxlead_fields.ts";
 
 const FORM = {
   submission_id: "3f0c1a52-7f0e-4c57-9f3e-0d1d5d3b8a11",
-  name: "Test Person",
+  first_name: "Test",
+  last_name: "Person",
   phone: "0400 000 001",
   email: "Test@Example.com",
   street_address: "1 Test Street",
@@ -174,10 +175,68 @@ Deno.test("only the enquiry functions are ever called: no job is touched", async
 Deno.test("missing or wrong details come back per field and nothing is saved", async () => {
   const s = setup();
   const res = await handleShedsEnquiry(
-    post({ ...FORM, name: " ", phone: "12345", email: "nope", street_address: "", suburb: "" }), s.deps);
+    post({ ...FORM, first_name: " ", last_name: "", phone: "12345", email: "nope", street_address: "", suburb: "" }), s.deps);
   assert.equal(res.status, 422);
-  assert.deepEqual(Object.keys((await res.json()).errors).sort(), ["email", "name", "phone", "street_address", "suburb"]);
+  assert.deepEqual(Object.keys((await res.json()).errors).sort(), ["email", "first_name", "last_name", "phone", "street_address", "suburb"]);
   assert.equal(s.rpcs.length, 0);
+});
+
+Deno.test("each name is required even if a client supplies a combined name", async () => {
+  const stale = setup();
+  const old = await handleShedsEnquiry(post({
+    ...FORM, first_name: undefined, last_name: undefined, name: "Old Form",
+  }), stale.deps);
+  assert.equal(old.status, 422);
+  const result = await old.json();
+  assert.match(result.message, /Refresh the page/);
+  assert.deepEqual(Object.keys(result.errors).sort(), ["first_name", "last_name"]);
+  assert.equal(stale.rpcs.length, 0);
+  for (const key of ["first_name", "last_name"]) {
+    for (const value of [undefined, null, 42, [], "", "   ", "\t\n", "\u200b", "x".repeat(91)]) {
+      const s = setup();
+      const res = await handleShedsEnquiry(post({ ...FORM, name: "Old Name", [key]: value }), s.deps);
+      assert.equal(res.status, 422);
+      assert.deepEqual(Object.keys((await res.json()).errors), [key]);
+      assert.equal(s.rpcs.length, 0);
+      assert.equal(s.calls.length, 0);
+    }
+  }
+  const long = { ...FORM, first_name: "a".repeat(60), last_name: "b".repeat(59) };
+  assert.ok(readEnquiry(long).ok);
+  assert.equal(readEnquiry({ ...long, last_name: long.last_name + "b" }).ok, false);
+});
+
+Deno.test("compound names keep their boundary in storage, MaxLead and the full display name", async () => {
+  const s = setup();
+  const res = await handleShedsEnquiry(post({
+    ...FORM, first_name: "  María  José ", last_name: " de la O'Neill-Smith ", name: "Ignore Me",
+  }), s.deps);
+  assert.equal(res.status, 200);
+  await s.settle();
+  const row = s.rpcs[0].args.p_enquiry as Record<string, unknown>;
+  assert.equal(row.first_name, "María José");
+  assert.equal(row.last_name, "de la O'Neill-Smith");
+  assert.equal(row.name, "María José de la O'Neill-Smith");
+  const contact = s.made("/contacts/")[0].body!;
+  assert.equal(contact.firstName, row.first_name);
+  assert.equal(contact.lastName, row.last_name);
+  assert.equal(s.made("/opportunities/")[0].body!.name, row.name + " - Shed");
+  assert.ok(String(s.made("/contacts/contact1/notes")[0].body!.body).includes("Name: " + row.name));
+});
+
+Deno.test("retry reads both stored names and never guesses a missing legacy boundary", async () => {
+  for (const legacy of [false, true]) {
+    const row = {
+      first_name: legacy ? null : "Mary Jane", last_name: legacy ? null : "de la Cruz",
+      name: "Mary Jane de la Cruz", delivery_attempts: 2,
+    };
+    const s = setup({}, { service: true, row });
+    await handleShedsEnquiry(post({}, "", "?action=retry"), s.deps);
+    const contact = s.made("/contacts/")[0].body!;
+    assert.equal(contact.firstName, legacy ? row.name : row.first_name);
+    assert.equal(contact.lastName, legacy ? undefined : row.last_name);
+    assert.equal(s.finish()!.p_error, null);
+  }
 });
 
 Deno.test("email and the 3D design are optional; a broken design never blocks", () => {

@@ -12,6 +12,9 @@ const BASE = "https://services.leadconnectorhq.com";
 
 export type SavedEnquiry = {
   id: string;
+  /** Only enquiries saved before the two-name form have no separate parts. */
+  first_name: string | null;
+  last_name: string | null;
   name: string;
   phone: string;
   email: string | null;
@@ -97,12 +100,11 @@ export async function deliverToMaxLead(
       contactId = found.contact?.id ?? null;
     }
     if (!contactId) {
-      const [firstName, ...rest] = enquiry.name.split(" ");
       try {
         const made = await call("POST", "/contacts/", {
           locationId,
-          firstName,
-          lastName: rest.join(" "),
+          firstName: enquiry.first_name ?? enquiry.name,
+          lastName: enquiry.last_name ?? undefined,
           phone: enquiry.phone,
           email: enquiry.email ?? undefined,
           address1: enquiry.street_address,
@@ -164,7 +166,7 @@ export async function deliverToMaxLead(
           pipelineId: SHEDS_PIPELINE_ID,
           pipelineStageId: SHEDS_NEW_LEAD_STAGE_ID,
           contactId,
-          name: `${enquiry.name} — Shed`,
+          name: `${enquiry.name} - Shed`,
           status: "open",
           source: "Sheds website",
           customFields: mapped.map(([label, value]) => ({
