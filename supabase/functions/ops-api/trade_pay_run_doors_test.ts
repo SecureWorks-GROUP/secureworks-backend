@@ -26,6 +26,7 @@ type Seen = {
   reads: string[];
   outside: string[];
   invoiceSelects: string[];
+  linePatch?: Record<string, unknown>;
 };
 
 /** A run-stamped invoice, at the status a run leaves it in. */
@@ -51,7 +52,8 @@ function free(status: string) {
   return { ...stamped(status), pay_run_id: null };
 }
 
-async function press(action: string, body: Record<string, unknown>, invoice: Record<string, unknown>): Promise<Seen> {
+async function press(action: string, body: Record<string, unknown>, invoice: Record<string, unknown>, role = "admin"): Promise<Seen> {
+  let linePatch: Record<string, unknown> | undefined;
   const writes: string[] = [];
   const writeQueries: string[] = [];
   const reads: string[] = [];
@@ -85,30 +87,38 @@ async function press(action: string, body: Record<string, unknown>, invoice: Rec
     if (method !== "GET" && method !== "HEAD") {
       writes.push(`${method} ${table}`);
       writeQueries.push(`${table}?${decodeURIComponent(url.search)}`);
+      if (table === "trade_invoice_lines" && method === "PATCH") {
+        linePatch = JSON.parse(String(init?.body));
+        return reply([{ id: LINE, trade_invoice_id: INV, ...linePatch }]);
+      }
       // A write the filters let through answers with the row it moved.
       return reply(table === "trade_invoices" ? [{ id: INV, status: "approved" }] : []);
     }
     reads.push(table);
     if (table === "users") {
-      return reply([{ id: OFFICE, org_id: ORG, role: "admin", name: "Fixture Office", managed_verticals: [], trade_sees_all_jobs: true }]);
+      return reply([{ id: OFFICE, org_id: ORG, role, name: "Fixture Office", managed_verticals: [], trade_sees_all_jobs: true }]);
     }
     if (table === "feature_flags") {
       const names = url.searchParams.get("flag_name") ?? "";
       return reply(names.includes("trade_pay_run_v1") ? [{ flag_name: "trade_pay_run_v1", enabled: true }] : []);
     }
     if (table === "work_order_settings") {
-      return reply([{ id: 1, owner_user_ids: [OFFICE], approver_user_ids: [OFFICE], backup_approver_user_ids: [] }]);
+      // Crew review does not require authority to seal work orders.
+      const named = role === "admin" ? [OFFICE] : [];
+      return reply([{ id: 1, owner_user_ids: named, approver_user_ids: named, backup_approver_user_ids: [] }]);
     }
     if (table === "trade_invoices") {
       invoiceSelects.push(url.searchParams.get("select") ?? "");
       return reply([invoice]);
     }
     if (table === "trade_invoice_lines") {
+      // Keep a second line held so no test can release a bill.
+      if (linePatch) return reply([linePatch, { office_review_status: "awaiting" }]);
       return reply([{
         id: LINE,
         trade_invoice_id: INV,
         office_review_status: "awaiting",
-        line_type: "materials",
+        line_type: action === "review_crew_invoice_line" ? "group share" : "materials",
         trade_invoices: invoice,
       }]);
     }
@@ -131,7 +141,7 @@ async function press(action: string, body: Record<string, unknown>, invoice: Rec
     } catch {
       parsed = { raw: text };
     }
-    return { status: res.status, body: parsed, writes, writeQueries, reads, outside, invoiceSelects };
+    return { status: res.status, body: parsed, writes, writeQueries, reads, outside, invoiceSelects, linePatch };
   } finally {
     globalThis.fetch = originalFetch;
     console.log = originalLog;
@@ -205,6 +215,41 @@ door("door 3 control, line review: a line on a free invoice is reviewed (the lin
   const out = await press("review_crew_invoice_line", { line_id: LINE, decision: "approve" }, free("pending_ops_review"));
   assert(out.body.code !== PAY_RUN_HELD_CODE, JSON.stringify(out.body));
   assert(out.writes.includes("PATCH trade_invoice_lines"), out.writes.join(","));
+});
+
+door("crew review: an ops manager may review a crewmate but never their own invoice", async () => {
+  const action = "review_crew_invoice_line";
+  const invoice = free("pending_acknowledgment");
+  const body = { line_id: LINE, decision: "approve", actor_user_id: TRADE, note: "Checked" };
+  const other = await press(action, body, invoice, "ops_manager");
+  assertEquals(other.status, 200, JSON.stringify(other.body));
+  assertEquals(other.body.office_review_status, "approved");
+  assertEquals(other.body.ready_for_xero_push, false);
+  assertEquals(other.writes, ["PATCH trade_invoice_lines"]);
+  assertEquals(other.linePatch?.office_reviewed_by, OFFICE);
+  assertEquals(Object.keys(other.linePatch ?? {}).sort(), ["office_review_note", "office_review_status", "office_reviewed_at", "office_reviewed_by"]);
+  assertEquals(other.linePatch?.office_review_note, "Checked");
+  assert(other.linePatch?.office_reviewed_at);
+  assertEquals(other.outside, []);
+
+  for (const decision of ["approve", "query", "reject"]) {
+    const own = await press(action, { ...body, decision }, { ...invoice, user_id: OFFICE }, "ops_manager");
+    assertEquals(own.status, 403);
+    assertEquals(own.body.code, "self_approval_forbidden");
+    assertEquals(own.body.error, "An approver cannot review crew lines on an invoice they submitted.");
+    assertEquals(own.writes, []);
+    assertEquals(own.outside, []);
+  }
+
+  const trade = await press(action, { ...body, actor_user_id: OFFICE }, invoice, "installer");
+  assertEquals(trade.status, 403);
+  assertEquals(trade.writes, []);
+  assertEquals(trade.outside, []);
+  const pushed = await press(action, body, { ...invoice, xero_bill_id: "fixture-bill" }, "ops_manager");
+  assertEquals(pushed.status, 409);
+  assertEquals(pushed.body.code, "invoice_already_in_xero");
+  assertEquals(pushed.writes, []);
+  assertEquals(pushed.outside, []);
 });
 
 door("door 5, stuck-invoice release: a run's invoice is refused 409 before any line read, Xero search or write", async () => {
