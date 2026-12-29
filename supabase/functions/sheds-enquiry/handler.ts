@@ -79,10 +79,14 @@ export async function handleShedsEnquiry(
 
   const read = readEnquiry(body);
   if (!read.ok) {
+    // A tab opened before the two-name rollout has no matching inputs to highlight.
+    const oldForm = body?.name != null && body.first_name == null && body.last_name == null;
     return answer(422, {
       ok: false,
       code: "check_details",
-      message: "Please check the highlighted details.",
+      message: oldForm
+        ? "The form has changed. Refresh the page and enter your first and last names."
+        : "Please check the highlighted details.",
       errors: read.errors,
     });
   }

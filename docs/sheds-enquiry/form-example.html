@@ -18,9 +18,12 @@
 </style>
 
 <form id="shed-enquiry" novalidate>
-  <label for="name">Name</label>
-  <input id="name" name="name" autocomplete="name" maxlength="120" required>
-  <p class="error" id="name-error"></p>
+  <label for="first_name">First name</label>
+  <input id="first_name" name="first_name" autocomplete="given-name" maxlength="90" required>
+  <p class="error" id="first_name-error"></p>
+  <label for="last_name">Last name</label>
+  <input id="last_name" name="last_name" autocomplete="family-name" maxlength="90" required>
+  <p class="error" id="last_name-error"></p>
   <label for="phone">Phone</label>
   <input id="phone" name="phone" type="tel" autocomplete="tel" required>
   <p class="error" id="phone-error"></p>

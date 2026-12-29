@@ -4,6 +4,8 @@
 
 export type Enquiry = {
   submission_id: string;
+  first_name: string;
+  last_name: string;
   name: string;
   phone: string;
   email: string | null;
@@ -85,7 +87,19 @@ export function readEnquiry(body: unknown): EnquiryResult {
   if (!UUID.test(submission_id)) {
     errors.submission_id = "Please reload the page and try again.";
   }
-  const name = required("name", 120, "Please enter your name.");
+  // Keep the boundary the customer supplied, including spaces in either part.
+  const first_name = typeof b.first_name === "string" ? line(b.first_name) : "";
+  const last_name = typeof b.last_name === "string" ? line(b.last_name) : "";
+  if (!/[^\s\p{Cf}]/u.test(first_name) || first_name.length > 90) {
+    errors.first_name = "Please enter your first name (up to 90 characters).";
+  }
+  if (!/[^\s\p{Cf}]/u.test(last_name) || last_name.length > 90) {
+    errors.last_name = "Please enter your last name (up to 90 characters).";
+  }
+  const name = `${first_name} ${last_name}`;
+  if (!errors.first_name && !errors.last_name && name.length > 120) {
+    errors.last_name = "Please keep your full name to 120 characters or fewer.";
+  }
   const street_address = required(
     "street_address",
     200,
@@ -104,6 +118,8 @@ export function readEnquiry(body: unknown): EnquiryResult {
     ok: true,
     enquiry: {
       submission_id: submission_id.toLowerCase(),
+      first_name,
+      last_name,
       name,
       phone,
       email: email ? email.toLowerCase() : null,

@@ -20,15 +20,17 @@ END $contract$;
 BEGIN;
 CREATE FUNCTION pg_temp.enq(p_sub int, p_phone text DEFAULT '+61400000001') RETURNS jsonb LANGUAGE sql AS $$
   SELECT jsonb_build_object('submission_id', lpad(p_sub::text, 8, '0') || '-0000-4000-8000-000000000000',
-    'name', 'Test Person', 'phone', p_phone, 'email', NULL, 'street_address', '1 Test St', 'suburb', 'Joondalup',
+    'name', 'Test Person', 'first_name', 'Test', 'last_name', 'Person',
+    'phone', p_phone, 'email', NULL, 'street_address', '1 Test St', 'suburb', 'Joondalup',
     'design', jsonb_build_object('Style', 'Gable'), 'attribution', jsonb_build_object('gclid', 'abc'))
 $$;
 DO $contract$
 DECLARE a jsonb; b jsonb; e public.shed_enquiries; n int;
 BEGIN
   -- Switched off: nothing is saved.
+  SELECT count(*) INTO n FROM public.shed_enquiries;
   IF public.submit_shed_enquiry(pg_temp.enq(1), 'ip1')->>'status' <> 'closed'
-     OR EXISTS (SELECT 1 FROM public.shed_enquiries) THEN RAISE EXCEPTION 'saved while closed'; END IF;
+     OR (SELECT count(*) FROM public.shed_enquiries) <> n THEN RAISE EXCEPTION 'saved while closed'; END IF;
 
   UPDATE public.feature_flags SET enabled = true WHERE flag_name = 'sheds_enquiry_v1';
   a := public.submit_shed_enquiry(pg_temp.enq(1), 'ip1');

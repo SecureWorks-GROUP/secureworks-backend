@@ -16,7 +16,8 @@ BEGIN
     WHERE flag_name IN ('sheds_enquiry_v1', 'sheds_enquiry_maxlead_v1');
   FOREACH existing IN ARRAY ARRAY[NULL, 'already-open']::text[] LOOP
     id_to_test := (public.submit_shed_enquiry(jsonb_build_object(
-      'submission_id', gen_random_uuid(), 'name', 'Test Person', 'phone', '+61400000001',
+      'submission_id', gen_random_uuid(), 'name', 'Test Person', 'first_name', 'Test', 'last_name', 'Person',
+      'phone', '+61400000001',
       'street_address', '1 Test Street', 'suburb', 'Joondalup'), NULL)->>'id')::uuid;
     SELECT * INTO STRICT e FROM public.claim_shed_enquiry_delivery(id_to_test);
     IF e.ghl_is_repeat IS NOT NULL THEN RAISE EXCEPTION 'decided before lookup'; END IF;
