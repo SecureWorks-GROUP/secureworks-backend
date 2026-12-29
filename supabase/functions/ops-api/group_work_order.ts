@@ -583,6 +583,9 @@ const PAID_BY_HOURS_MESSAGE =
 const PAID_BY_HOURS_NO_GROUP_MESSAGE =
   "You were paid by the hour on this job, so you are not on its crew group. Your paid days stay paid.";
 
+const DID_NOT_WORK_MESSAGE =
+  "You marked this job as not worked. No group hours or share for you. Ask the office to put you back if this was a mistake.";
+
 export const REMOVED_BY_OFFICE_MESSAGE =
   "The office removed you from this group work order. Ask the office if you should be back on it.";
 
@@ -595,6 +598,7 @@ async function standingRemovals(
   client: any,
   groupIds: readonly string[],
   userIds: readonly string[],
+  selfExcluded?: Set<string>,
 ): Promise<Set<string>> {
   const groups = [...new Set(groupIds.filter(Boolean))];
   const users = [...new Set(userIds.filter(Boolean))];
@@ -602,10 +606,13 @@ async function standingRemovals(
   const rows: Record<string, unknown>[] = [];
   for (let offset = 0; offset < groups.length; offset += 100) {
     rows.push(...await rowsOf(
-      client.from("group_work_order_crew_removals").select("group_id, user_id")
+      client.from("group_work_order_crew_removals").select("group_id, user_id, removed_by")
         .in("group_id", groups.slice(offset, offset + 100)).in("user_id", users).is("restored_at", null),
       "check office removals from the group",
     ));
+  }
+  for (const row of rows) {
+    if (row.removed_by === row.user_id) selfExcluded?.add(String(row.group_id));
   }
   return new Set(rows.map((row) => `${row.group_id}:${row.user_id}`));
 }
@@ -773,6 +780,7 @@ const QUERY_FAULTS: {
 }[] = [
   { needle: "group_not_on_job", code: "group_not_on_job", message: "You are not on this job's crew. Add yourself to the job first, or ask a crew mate or the office.", status: 409 },
   { needle: "group_person_not_a_trade", code: "group_person_not_a_trade", message: "Choose an active trade in your company.", status: 409 },
+  { needle: "group_did_not_work", code: "group_did_not_work", message: DID_NOT_WORK_MESSAGE, status: 409 },
   { needle: "group_has_hours", code: "group_has_hours", message: "You have hours on this job. Remove them first, or ask the office.", status: 409 },
   { needle: "group_claim_disabled", code: "group_claim_disabled", message: "Group claims are switched off.", status: 409 },
   { needle: "group_office_hours_disputed", code: "group_office_hours_disputed", message: "A crew member disputes the hours the office entered for them. The office must enter them again before the split can be frozen or invoiced.", status: 409 },
@@ -1082,6 +1090,23 @@ export async function nameGroupWorkOrderCrew(client: any, caller: GroupCaller, b
     throw new GroupWorkOrderError("group_person_not_a_trade", "Choose an active trade in your company.", 409);
   }
   return await updateClaimCrew(client, String(group.id), caller, "name", ids);
+}
+
+// The live V2 hours flow is independent of the optional claim workflow.
+// Only the verified caller is passed to the locked crew/booking check.
+export async function markGroupDidNotWork(client: any, caller: GroupCaller, body: Record<string, unknown>) {
+  await assertGroupEnabled(client);
+  if (!caller.orgId || !caller.userId || !body.group_id || body.confirmed !== true ||
+    Object.keys(body).some(key => key !== "group_id" && key !== "confirmed")) {
+    throw new GroupWorkOrderError("group_declaration_required", "Confirm that you did not work on this job.", 400);
+  }
+  const group = await resolveGroup(client, body);
+  if (group.org_id !== caller.orgId) {
+    throw new GroupWorkOrderError("group_job_not_found", "That job was not found.", 404);
+  }
+  const { data, error } = await client.rpc("group_did_not_work", { p_group_id: group.id, p_actor: caller.userId });
+  throwQuery(error, "record that you did not work on this job");
+  return data;
 }
 
 export async function leaveGroupClaim(client: any, caller: GroupCaller, body: Record<string, unknown>) {
@@ -2040,6 +2065,7 @@ function groupDiscovery(
   callerPaidByHours = false,
   hasUnresolvedHoursClaim = false,
   extra: {
+    didNotWork?: boolean;
     removedByOffice?: boolean;
     /** Unbilled hours claims on the job, when only the caller's own drafts. */
     ownDrafts?: readonly UnresolvedHoursClaim[];
@@ -2056,6 +2082,9 @@ function groupDiscovery(
     if (member) return { state: "member" };
     // The office removed them: only the office puts them back
     // (20261106170000), so never offer a join.
+    if (extra.didNotWork) {
+      return { state: "setup_required", reason: "did_not_work", message: DID_NOT_WORK_MESSAGE };
+    }
     if (extra.removedByOffice) {
       return { state: "setup_required", reason: "removed_by_office", message: REMOVED_BY_OFFICE_MESSAGE };
     }
@@ -2194,13 +2223,14 @@ export async function readInvoicePayableRoutes(
       : new Set<string>();
     // Groups the caller is not on: an office removal there stands until the
     // office restores them (20261106170000).
+    const selfExcluded = new Set<string>();
     const removals = callerUserId
       ? await standingRemovals(
         client,
         jobs.map((job) => groups.find((row) => String(row.job_id) === String(job.id)))
           .filter((group) => group && !memberGroupIds.includes(String(group.id)))
           .map((group) => String(group!.id)),
-        [callerUserId],
+        [callerUserId], selfExcluded,
       )
       : new Set<string>();
     for (const job of jobs) {
@@ -2248,6 +2278,7 @@ export async function readInvoicePayableRoutes(
           ),
           unbilledHours.length > 0,
           {
+            didNotWork: Boolean(group) && selfExcluded.has(String(group!.id)),
             removedByOffice: Boolean(group) && removals.has(`${group!.id}:${callerUserId}`),
             ownDrafts,
           },
