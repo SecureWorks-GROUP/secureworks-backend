@@ -379,6 +379,14 @@ jobs:
           deno test --no-check --allow-env --allow-net=127.0.0.1 --allow-read \
             supabase/functions/ops-api/job_closeout_read_test.ts
 
+      # Stage money on the Jobs board (docs/pipeline-stage-money-v1.md): each
+      # stage's total, received and left to invoice, opt-in and staff only, and
+      # the plain pipeline answer unchanged. Imports index.ts: same --no-check reason.
+      - name: Test stage money on the Jobs board
+        run: |
+          deno test --no-check --allow-env --allow-net=127.0.0.1 --allow-read \
+            supabase/functions/ops-api/pipeline_stage_money_test.ts
+
       # The calendar's job bookings read and its all-or-nothing move / stretch
       # (one rpc, follow-ups once after commit, a clash midway applies nothing)
       # plus the ghost mirror it reuses. Imports index.ts: same --no-check reason.

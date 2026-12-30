@@ -1807,6 +1807,12 @@ import {
 import { type CloseoutBlock, loadCloseoutBlocks } from './job_closeout_read.ts'
 import { readPipelineStamp } from './pipeline_stamp.ts'
 import {
+  buildStageMoney,
+  isStageMoneyRequested,
+  STAGE_MONEY_INVOICE_COLUMNS,
+  stageMoneyJobValueCents,
+} from './pipeline_stage_money.ts'
+import {
   type AutoStartDeps,
   loadJobAutoStartCandidates,
   readJobAutoStartFlag,
@@ -7083,6 +7089,8 @@ export async function _opsApiRequestHandlerForTest(req: Request): Promise<Respon
       case 'pipeline': return json(await pipeline(client, url.searchParams, {
         // The paid close-out block reads service-role close-out tables: staff only.
         includeCloseout: _opsApiCallerIsStaffOperator(authMode, authUser),
+        // Stage money (pipeline_stage_money.ts) is invoice money: staff only.
+        includeStageMoney: _opsApiCallerIsStaffOperator(authMode, authUser),
       }))
       // The Jobs board's change stamp (P0-15.1, pipeline_stamp.ts): three small reads
       // so the 5 minute refresh loads the board only when something changed.
@@ -21992,7 +22000,7 @@ export function parseBoundedListLimit(
 async function pipeline(
   client: any,
   params: URLSearchParams,
-  opts: { includeCloseout?: boolean } = {},
+  opts: { includeCloseout?: boolean; includeStageMoney?: boolean } = {},
 ) {
   const typeFilter = params.get('type')
   const statusFilter = params.get('status')
@@ -22007,6 +22015,15 @@ async function pipeline(
   // returns the same nineteen column keys as a populated one
   // (`emptyPipelineColumns`). Dispatch fields are added only when `dispatch=1`.
   const dispatchList = isDispatchListRequested(params)
+  // Opt-in stage money for the Jobs board (pipeline_stage_money.ts,
+  // docs/pipeline-stage-money-v1.md): staff callers only, never on the Dispatch
+  // list or the Repairs board (a repair card's money is the quote builder's).
+  // Flag absent, the answer and every read stay exactly as they were.
+  const stageMoney = opts.includeStageMoney === true && !dispatchList && typeFilter !== 'repair'
+    && isStageMoneyRequested(params)
+  const stageMoneyEmpty = stageMoney
+    ? { stage_money: buildStageMoney(emptyPipelineColumns(), new Map(), [], { complete: true }) }
+    : {}
   // An empty Dispatch answer still says the stage and materials reads had
   // nothing to fail on, so a search with no match never reads as a failed
   // load (docs/dispatch-slice-3-contract.md, docs/dispatch-slice-4-contract.md).
@@ -22164,7 +22181,7 @@ async function pipeline(
   }
 
   if (!jobs || jobs.length === 0) {
-    return { columns: emptyPipelineColumns(), total: 0, ...dispatchEmpty }
+    return { columns: emptyPipelineColumns(), total: 0, ...dispatchEmpty, ...stageMoneyEmpty }
   }
 
   // The default response keeps its non-draft enrichment scope. Stage truth
@@ -22245,9 +22262,11 @@ async function pipeline(
         ).in('job_id', chunkIds).eq('communication_type', 'purchase_order').order('created_at', { ascending: false })),
       readPipelineEnrichmentRows(jobIds, 'xero_invoices', (chunkIds) =>
         client.from('xero_invoices').select(
-          stageTruth
+          (stageTruth
             ? 'job_id, status, invoice_type, reference, id, xero_invoice_id, amount_paid, fully_paid_on'
-            : 'job_id, status, invoice_type, reference',
+            : 'job_id, status, invoice_type, reference') +
+            // Stage money adds the invoice amounts; `amount_paid` is already in the stage-truth list.
+            (stageMoney ? ', ' + (stageTruth ? 'total' : STAGE_MONEY_INVOICE_COLUMNS) : ''),
         ).in('job_id', chunkIds).eq('invoice_type', 'ACCREC').not('status', 'in', '("VOIDED","DELETED")')),
       readPipelineEnrichmentRows(jobIds, 'ops_notes', (chunkIds) =>
         client.from('ops_notes').select('job_id').in('job_id', chunkIds)),
@@ -22601,9 +22620,25 @@ async function pipeline(
     if (columns[col]) columns[col].push(j)
   }
 
+  // Stage money: totals for exactly the cards in each column above. The price is
+  // read off the raw rows (the cards have had their pricing aliases stripped). A
+  // failed invoice read answers `status: 'failed'` with the invoice figures null,
+  // never $0. `complete` is false when the plain read stopped at its row limit.
+  const stageMoneyBlock = stageMoney
+    ? {
+      stage_money: buildStageMoney(
+        columns,
+        new Map(jobs.map((j: any) => [String(j.id), stageMoneyJobValueCents(j)])),
+        invoiceRes.error ? null : (invoiceRes.data || []),
+        { complete: jobs.length < (search ? 1000 : pipelineLimit) },
+      ),
+    }
+    : {}
+
   return {
     columns,
     total: enriched.length,
+    ...stageMoneyBlock,
     ...(dispatchList
       ? dispatchStagesOk
         ? {
