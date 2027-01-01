@@ -90,6 +90,39 @@ writer: `pricing_hash_mismatch`, `budget_revision_mismatch`,
 - `job.scope_revision_id` is null on a local seal; when it is set it must be
   the accepted revision's id (`budget_revision_mismatch` otherwise).
 
+## At an office win (patio)
+
+Most patio jobs are won when the office moves the card past Quoted, not by the
+customer pressing accept on the quote page. Those jobs never reached
+`recordJobBudgetOnAcceptance`, so no budget and no commission record was ever
+stored for them (production, 4 Dec 2026: no `job_budgets` rows; no patio job
+had `accepted_at` set since 13 Nov).
+
+`recordJobBudgetOnOfficeWin` (`_shared/job_budget/record_job_budget.ts`) runs
+from `ops-api` `updateJobStatus` when a **patio** job moves into an open status
+past acceptance (`patioOfficeWinRecordsBudget`, `ops-api/job_budget_office_win.ts`:
+the same rule that releases the scope work order, `releasesScopeDraftOnStatus`).
+
+- Which revision: the rule the work order release already uses
+  (`acceptedRevisionForOrders`): the revision the acceptance chain names when
+  there is one, else the job's `scope_job_draft_sets.scope_revision_id` (the
+  revision its work order was sealed from). A chain that cannot be proved, or
+  no draft set, stores nothing.
+- The revision must be frozen (or superseded) no later than the move and its
+  scope hash must check, read through `fetchNamedAcceptedRevision`.
+- From there it is steps 1 to 5 above, unchanged (`storeRevisionBudget`): the
+  same re-hash, checks, options formula, refusal events and the one writer. A
+  repeat move replays.
+- It never blocks or undoes the status move; the result is logged.
+- Fencing is not switched on by this.
+
+Storing the budget writes the job's `job_commissions` row (step 2's trigger),
+so from then on only the named salesperson may claim commission on that job and
+only up to the sealed amount.
+
+Tests: the `office win:` cases in `_shared/job_budget/record_job_budget_test.ts`
+and `ops-api/job_budget_office_win_test.ts`.
+
 ## The options formula (B6)
 
 `budgetWithOptions(base, takenIds)`: in whole cents, half away from zero, no
